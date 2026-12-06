@@ -6,7 +6,6 @@ import { useThemeMode } from "@/theme/ThemeModeProvider";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { FeedbackSnackbar } from "@/components/common/FeedbackSnackbar";
-import { ClinicalAiChatWidget } from "@/features/ai-chat/ClinicalAiChatWidget";
 
 export const AppLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -78,7 +77,6 @@ export const AppLayout: React.FC = () => {
 
       <CommerceRealtime/>
       <FeedbackSnackbar />
-      <ClinicalAiChatWidget />
     </Box>
   );
 };

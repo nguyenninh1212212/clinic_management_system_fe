@@ -17,6 +17,7 @@ import HistoryOutlinedIcon from "@mui/icons-material/HistoryOutlined";
 import HealingOutlinedIcon from "@mui/icons-material/HealingOutlined";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
+import LibraryBooksOutlinedIcon from "@mui/icons-material/LibraryBooksOutlined";
 import { UserRole } from "@/types";
 import { usePermission } from "@/hooks/usePermission";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -50,7 +51,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navigationGroups: NavGroup[] = [
     {
       groupTitle: "HỖ TRỢ LÂM SÀNG",
-      items: [{ label: "Trợ lý AI", path: "/ai-assistant", icon: <SmartToyOutlinedIcon fontSize="small" />, visible: !!currentUser && [UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN].includes(currentUser.role) }],
+      items: [
+        { label: "Trợ lý AI", path: "/ai-assistant", icon: <SmartToyOutlinedIcon fontSize="small" />, visible: !!currentUser && [UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN].includes(currentUser.role) },
+        { label: "Kho tri thức", path: "/ai-knowledge", icon: <LibraryBooksOutlinedIcon fontSize="small" />, visible: !!currentUser && [UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN].includes(currentUser.role) },
+      ],
     },
     {
       groupTitle: "TỔNG QUAN",
