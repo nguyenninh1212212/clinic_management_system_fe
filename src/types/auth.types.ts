@@ -1,5 +1,5 @@
 // src/types/auth.types.ts
-import { UserRole, AuthProvider } from './enums';
+import { StaffCategory, UserRole, AuthProvider } from './enums';
 import type { CreateDoctorDto } from './doctor.types';
 
 export interface CurrentUser {
@@ -7,6 +7,7 @@ export interface CurrentUser {
   id: string;
   email: string;
   role: UserRole;
+  staffCategory?: StaffCategory;
   fullName?: string;
   avatar?: string;
   departmentId?: number;

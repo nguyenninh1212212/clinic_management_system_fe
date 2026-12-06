@@ -1,5 +1,5 @@
 // src/types/user.types.ts
-import { UserRole } from './enums';
+import { StaffCategory, UserRole } from './enums';
 import { BaseQueryParams } from './common.types';
 import { Position } from './position.types';
 
@@ -8,6 +8,7 @@ export interface User {
   email: string;
   fullName: string;
   role: UserRole;
+  staffCategory: StaffCategory;
   departmentId?: number;
   positionId?: number;
   position?: Position;
@@ -30,6 +31,7 @@ export interface CreateUserDto {
   email: string;
   password: string;
   role: UserRole;
+  staffCategory?: StaffCategory;
   departmentId?: number;
   positionId?: number;
   isActive: boolean;
@@ -39,6 +41,7 @@ export interface CreateUserDto {
 export interface UpdateUserDto {
   fullName: string;
   role: UserRole;
+  staffCategory?: StaffCategory;
   departmentId?: number;
   positionId?: number;
   isActive: boolean;

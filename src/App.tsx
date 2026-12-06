@@ -20,6 +20,7 @@ import { LoginPage } from "@/features/auth/pages/LoginPage";
 
 // Dashboard
 import { DashboardPage } from "@/features/dashboard/pages/DashboardPage";
+import { DoctorAiChatPage } from "@/features/ai-chat/DoctorAiChatPage";
 
 // Patients
 import { PatientListPage } from "@/features/patients/pages/PatientListPage";
@@ -102,6 +103,7 @@ export const routeElements = (
     >
       <Route index element={<Navigate to="/dashboard" replace />} />
       <Route path="dashboard" element={<DashboardPage />} />
+      <Route path="ai-assistant" element={<RoleRoute roles={[UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN]}><DoctorAiChatPage /></RoleRoute>} />
 
       {/* Patients */}
       <Route path="patients" element={<PatientListPage />} />
