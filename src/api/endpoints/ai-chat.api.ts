@@ -9,6 +9,8 @@ export interface DoctorChatResponse {
   symptoms: string[];
   finished: boolean;
   warning: string | null;
+  llm_used?: boolean;
+  sources?: { document_id: string; filename: string; score?: number; verified?: boolean | null; source_status?: string }[];
   triage?: {
     urgency: 'emergency' | 'urgent' | 'routine' | 'unknown';
     symptoms: string[];
@@ -49,6 +51,7 @@ export interface ChatMessage {
   metadata?: {
     attachments?: { id: string; filename: string }[];
     sources?: { document_id: string; filename: string; score?: number; verified?: boolean | null }[];
+    llm_used?: boolean;
   };
 }
 
@@ -98,10 +101,10 @@ export const doctorAiChatApi = {
     await api.delete(`/ai/assistant/conversations/${conversationId}`);
   },
 
-  async send(message: string, conversationId?: string, documentIds: string[] = []): Promise<DoctorChatResponse> {
+  async send(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true): Promise<DoctorChatResponse> {
     const { data } = await api.post<ApiResponse<DoctorChatResponse>>('/ai/assistant',
-      { message, document_ids: documentIds, ...(conversationId ? { conversation_id: conversationId } : {}) },
-      { timeout: 75000 });
+      { message, document_ids: documentIds, use_llm: useLlm, ...(conversationId ? { conversation_id: conversationId } : {}) },
+      { timeout: 300000 });
     return data.data;
   },
 

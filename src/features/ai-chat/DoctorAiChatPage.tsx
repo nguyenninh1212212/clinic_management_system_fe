@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type UIEvent 
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import SendOutlinedIcon from '@mui/icons-material/SendOutlined';
-import { Alert, Box, Button, Chip, CircularProgress, IconButton, List, ListItemButton, ListItemText, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, FormControlLabel, IconButton, List, ListItemButton, ListItemText, Paper, Stack, Switch, TextField, Tooltip, Typography } from '@mui/material';
 import { doctorAiChatApi, type ChatMessage, type ConversationSummary } from '@/api/endpoints/ai-chat.api';
 import { useAuthStore } from '@/stores/auth.store';
 
 type Message = ChatMessage & { localId?: string };
 type CachedHistory = { messages: Message[]; nextCursor?: string; hasMore: boolean };
-type SavedChatState = { conversationId?: string; draft?: string; files?: { id: string; name: string }[] };
+type SavedChatState = { conversationId?: string; draft?: string; files?: { id: string; name: string }[]; useLlm?: boolean };
 type PersistedChatCache = { savedAt: number; conversations: ConversationSummary[]; histories: Record<string, CachedHistory> };
 
 function readSavedChatState(key?: string): SavedChatState {
@@ -42,6 +42,7 @@ export function DoctorAiChatPage() {
   const [conversations, setConversations] = useState<ConversationSummary[]>(initialChatCache?.conversations ?? []);
   const [conversationId, setConversationId] = useState<string | undefined>(initialChatState.conversationId);
   const [draft, setDraft] = useState(initialChatState.draft ?? '');
+  const [useLlm, setUseLlm] = useState(initialChatState.useLlm ?? true);
   const [pending, setPending] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -64,6 +65,7 @@ export function DoctorAiChatPage() {
     setConversationId(saved.conversationId);
     setDraft(saved.draft ?? '');
     setFiles(saved.files ?? []);
+    setUseLlm(saved.useLlm ?? true);
     setMessages([]);
     activeConversationRef.current = saved.conversationId;
     setLoadedChatStateKey(chatStateKey);
@@ -81,14 +83,14 @@ export function DoctorAiChatPage() {
 
   useEffect(() => {
     if (loadedChatStateKey !== chatStateKey) return;
-    writeSavedChatState(chatStateKey, { conversationId, draft, files });
-  }, [chatStateKey, conversationId, draft, files, loadedChatStateKey]);
+    writeSavedChatState(chatStateKey, { conversationId, draft, files, useLlm });
+  }, [chatStateKey, conversationId, draft, files, useLlm, loadedChatStateKey]);
 
-  function persistChatCache() {
+  function persistChatCache(nextConversations = conversations) {
     if (!chatCacheKey) return;
     persistentCacheRef.current = {
       savedAt: Date.now(),
-      conversations,
+      conversations: nextConversations,
       histories: Object.fromEntries(historyCacheRef.current.entries()),
     };
     try { sessionStorage.setItem(chatCacheKey, JSON.stringify(persistentCacheRef.current)); } catch { /* Cache is optional. */ }
@@ -227,7 +229,7 @@ export function DoctorAiChatPage() {
     actionLockRef.current = true;
     const targetConversationId = conversationId ?? crypto.randomUUID();
     activeConversationRef.current = targetConversationId;
-    writeSavedChatState(chatStateKey, { conversationId: targetConversationId });
+    writeSavedChatState(chatStateKey, { conversationId: targetConversationId, useLlm });
     if (!conversationId) {
       setConversations((current) => [{ id: targetConversationId, title: text.slice(0, 120), created_at: new Date().toISOString() },
         ...current.filter((item) => item.id !== targetConversationId)]);
@@ -243,8 +245,9 @@ export function DoctorAiChatPage() {
     setPending(true);
     requestAnimationFrame(() => { const container = scrollRef.current; if (container) container.scrollTop = container.scrollHeight; });
     try {
-      const result = await doctorAiChatApi.send(text, targetConversationId, sentFiles.map((file) => file.id));
-      const assistantMessage: Message = { id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'assistant', content: result.message };
+      const result = await doctorAiChatApi.send(text, targetConversationId, sentFiles.map((file) => file.id), useLlm);
+      const assistantMessage: Message = { id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'assistant', content: result.message,
+        metadata: { sources: result.sources ?? [], llm_used: result.llm_used ?? true } };
       const completedMessages = [...messagesWithUser, assistantMessage];
       cacheHistory(result.conversation_id, completedMessages, previousHistory?.nextCursor, previousHistory?.hasMore ?? false);
       setConversationId(result.conversation_id);
@@ -268,7 +271,7 @@ export function DoctorAiChatPage() {
 
   function newConversation() {
     if (actionLockRef.current) return;
-    writeSavedChatState(chatStateKey, {});
+    writeSavedChatState(chatStateKey, { useLlm });
     activeConversationRef.current = undefined;
     setConversationId(undefined); setMessages([]); setDraft(''); setFiles([]); setError(''); setNextCursor(undefined); setHasMore(false);
   }
@@ -291,7 +294,7 @@ export function DoctorAiChatPage() {
     try {
       await doctorAiChatApi.deleteConversation(id);
       historyCacheRef.current.delete(id);
-      persistChatCache();
+      persistChatCache(conversations.filter((item) => item.id !== id));
       if (conversationId === id) {
         activeConversationRef.current = undefined;
         setConversationId(undefined); setMessages([]); setDraft(''); setFiles([]); setNextCursor(undefined); setHasMore(false);
@@ -341,6 +344,7 @@ export function DoctorAiChatPage() {
           {visibleMessages.map((message) => <Box key={message.id} sx={{ alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '90%', p: 1.5, borderRadius: 2, bgcolor: message.role === 'user' ? 'primary.main' : 'grey.100', color: message.role === 'user' ? 'primary.contrastText' : 'text.primary' }}>
             <Typography variant="caption" fontWeight={700}>{message.role === 'user' ? 'Bạn' : 'Trợ lý AI'}</Typography>
             <Typography sx={{ whiteSpace: 'pre-wrap', mt: .5 }}>{message.content}</Typography>
+            {message.role === 'assistant' && message.metadata?.llm_used === false && <Chip size="small" sx={{ mt: 1 }} label="Tra cứu trực tiếp · Không dùng LLM" />}
             {message.metadata?.attachments?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap' }}>{message.metadata.attachments.map((file) => <Chip key={file.id} size="small" label={file.filename} />)}</Stack> : null}
             {message.metadata?.sources?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap' }}>{message.metadata.sources.map((source) => <Chip key={source.document_id} size="small" variant="outlined" label={`Nguồn: ${source.filename}`} />)}</Stack> : null}
           </Box>)}
@@ -349,6 +353,13 @@ export function DoctorAiChatPage() {
       </Paper>
       {error && <Alert severity="error">{error}</Alert>}
       {files.length > 0 && <Stack direction="row" spacing={.5} sx={{ flexWrap: 'wrap' }}>{files.map((file) => <Chip key={file.id} label={file.name} size="small" onDelete={() => setFiles((current) => current.filter((item) => item.id !== file.id))} />)}</Stack>}
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <FormControlLabel control={<Switch checked={useLlm} onChange={(event) => setUseLlm(event.target.checked)} disabled={pending} />}
+          label={useLlm ? 'Dùng LLM tổng hợp' : 'Chỉ tra tài liệu'} />
+        <Typography variant="caption" color="text.secondary">
+          {useLlm ? 'Câu tra cứu tài liệu đơn giản sẽ tự bỏ qua LLM.' : 'Trả trực tiếp đoạn trích và nguồn.'}
+        </Typography>
+      </Stack>
       <Box component="form" onSubmit={send} sx={{ display: 'flex', gap: 1, alignItems: 'flex-end' }}>
         <Button component="label" disabled={pending}>Đính kèm<input hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx" onChange={(event) => { void attach(event.target.files); event.currentTarget.value = ''; }} /></Button>
         <TextField fullWidth multiline maxRows={4} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Nhập câu hỏi bất kỳ; đính kèm tài liệu nếu muốn OCR..." disabled={pending} inputProps={{ maxLength: 2000 }} />
