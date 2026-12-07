@@ -35,6 +35,29 @@ export interface KnowledgeDocument {
   created_at: string;
 }
 
+export interface ConversationSummary {
+  id: string;
+  title: string | null;
+  created_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at?: string;
+  metadata?: {
+    attachments?: { id: string; filename: string }[];
+    sources?: { document_id: string; filename: string; score?: number; verified?: boolean | null }[];
+  };
+}
+
+export interface ChatMessagePage {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 export interface OcrResult {
   text: string;
   fields: Record<string, unknown>;
@@ -57,6 +80,22 @@ export const doctorAiChatApi = {
     const { data } = await api.post<ApiResponse<{ id: string; status: string }>>('/ai/assistant/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } });
     if (!data.data) throw new Error('Không nhận được mã tệp.');
     return data.data;
+  },
+
+  async listConversations(): Promise<ConversationSummary[]> {
+    const response = await api.get('/ai/assistant/conversations');
+    return unwrap<ConversationSummary[]>(response.data) ?? [];
+  },
+
+  async listMessages(conversationId: string, before?: string, limit = 20): Promise<ChatMessagePage> {
+    const response = await api.get(`/ai/assistant/conversations/${conversationId}/messages`, {
+      params: { limit, ...(before ? { before } : {}) },
+    });
+    return unwrap<ChatMessagePage>(response.data);
+  },
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    await api.delete(`/ai/assistant/conversations/${conversationId}`);
   },
 
   async send(message: string, conversationId?: string, documentIds: string[] = []): Promise<DoctorChatResponse> {
