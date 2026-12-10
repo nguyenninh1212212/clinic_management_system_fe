@@ -268,7 +268,7 @@ export const DoctorDetailPage: React.FC = () => {
           emptyDescription="Bác sĩ này hiện chưa được xếp lịch khám bệnh nào."
         />
       </div>) },
-        { id: 'shifts', label: 'Ca làm việc', content: <DoctorShiftsTab doctorId={doctor.id} /> },
+        { id: 'shifts', label: 'Ca làm việc', content: <DoctorShiftsTab doctorId={doctor.id} canManage={canManageDoctors} /> },
       ]} />
 
       <ConfirmDialog

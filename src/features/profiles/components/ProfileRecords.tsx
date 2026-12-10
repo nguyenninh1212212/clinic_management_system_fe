@@ -7,12 +7,39 @@ import { useDoctorShifts } from '@/features/doctors/hooks/useDoctorShifts';
 import { useInvoices } from '@/features/invoices/hooks/useInvoices';
 import { useAppointments } from '@/features/appointments/hooks/useAppointments';
 import { StatusChip } from '@/components/common/StatusChip';
+import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
+import { DoctorShiftForm } from '@/features/doctors/components/DoctorShiftForm';
+import { useCreateDoctorShift } from '@/features/doctors/hooks/useDoctorShifts';
 
-export function DoctorShiftsTab({ doctorId }: { doctorId: string }) {
+export function DoctorShiftsTab({ doctorId, canManage = false }: { doctorId: string; canManage?: boolean }) {
   const [date, setDate] = useState(dayjs().format('YYYY-MM-DD'));
+  const [addingShift, setAddingShift] = useState(false);
   const query = useDoctorShifts(doctorId, date);
+  const createShiftMutation = useCreateDoctorShift();
+  const createShift = async (values: { workDate: string; startTime: string; endTime: string }) => {
+    try {
+      await createShiftMutation.mutateAsync({ doctorId, dto: values });
+      setDate(values.workDate);
+      setAddingShift(false);
+    } catch {
+      // API feedback is handled by the shared interceptor.
+    }
+  };
   return <div className="space-y-4">
-    <TextField label="Ngày làm việc" type="date" value={date} onChange={(event) => setDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <TextField size="small" label="Ngày làm việc" type="date" value={date} onChange={(event) => setDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+      {canManage && <Button variant={addingShift ? 'outlined' : 'contained'} startIcon={<AddOutlinedIcon />} onClick={() => setAddingShift((current) => !current)} sx={{ textTransform: 'none' }}>
+        {addingShift ? 'Đóng biểu mẫu' : 'Thêm ca làm'}
+      </Button>}
+    </div>
+    {addingShift && canManage && <DoctorShiftForm
+      doctorId={doctorId}
+      defaultDate={date}
+      existingShifts={query.data ?? []}
+      isSaving={createShiftMutation.isPending}
+      setDate={setDate}
+      onSubmit={createShift}
+    />}
     {query.isError ? <Alert severity="error" action={<Button onClick={() => query.refetch()}>Thử lại</Button>}>Không tải được ca làm việc.</Alert> : <DataTable rows={query.data || []} loading={query.isLoading} columns={[
       { id: 'workDate', label: 'Ngày làm việc', render: (row) => dayjs(row.workDate).format('DD/MM/YYYY') },
       { id: 'startTime', label: 'Giờ bắt đầu' }, { id: 'endTime', label: 'Giờ kết thúc' },

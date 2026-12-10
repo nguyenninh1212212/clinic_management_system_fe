@@ -27,6 +27,7 @@ export interface Examination {
 }
 
 export interface ExaminationQueryParams extends BaseQueryParams {
+  patientId?: string;
   isExist?: string;
   doctorId?: string;
   appointmentId?: string;

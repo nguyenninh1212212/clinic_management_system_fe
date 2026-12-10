@@ -42,6 +42,7 @@ import {
 import {
   User,
   UserRole,
+  StaffCategory,
   CreateUserDto,
   UpdateUserDto,
   Position,
@@ -63,7 +64,8 @@ export const UserListPage: React.FC = () => {
   const [createEmail, setCreateEmail] = useState("");
   const [createPassword, setCreatePassword] = useState("");
   const [createFullName, setCreateFullName] = useState("");
-  const [createRole, setCreateRole] = useState<UserRole>(UserRole.USER);
+  const [createRole, setCreateRole] = useState<UserRole>(UserRole.STAFF);
+  const [createStaffCategory, setCreateStaffCategory] = useState<StaffCategory>(StaffCategory.MEDICAL_STAFF);
   const [createPositionId, setCreatePositionId] = useState<number>();
   const [createAvatarPreview, setCreateAvatarPreview] = useState("");
   const [createAvatarFile, setCreateAvatarFile] = useState<File | null>(null);
@@ -73,7 +75,8 @@ export const UserListPage: React.FC = () => {
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
-  const [editRole, setEditRole] = useState<UserRole>(UserRole.USER);
+  const [editRole, setEditRole] = useState<UserRole>(UserRole.STAFF);
+  const [editStaffCategory, setEditStaffCategory] = useState<StaffCategory>(StaffCategory.MEDICAL_STAFF);
   const [editPositionId, setEditPositionId] = useState<number | "">("");
   const [editFullName, setEditFullName] = useState("");
   const [editIsActive, setEditIsActive] = useState(true);
@@ -105,6 +108,7 @@ export const UserListPage: React.FC = () => {
     setEditingUser(u);
     setEditFullName(u.fullName || "");
     setEditRole(u.role);
+    setEditStaffCategory(u.staffCategory ?? StaffCategory.MEDICAL_STAFF);
     setEditPositionId(u.positionId || "");
     setEditIsActive(u.isActive !== false);
     setEditAvatarPreview(u.avatar || "");
@@ -141,6 +145,7 @@ export const UserListPage: React.FC = () => {
       dto: {
         fullName: editFullName,
         role: editRole,
+        staffCategory: editStaffCategory,
         positionId: editPositionId !== "" ? Number(editPositionId) : undefined,
         isActive: editIsActive,
         avatar,
@@ -162,6 +167,7 @@ export const UserListPage: React.FC = () => {
       password: createPassword,
       fullName: createFullName,
       role: createRole,
+      staffCategory: createStaffCategory,
       positionId: createPositionId || undefined,
       isActive: true,
       avatar,
@@ -241,7 +247,7 @@ export const UserListPage: React.FC = () => {
           key: "role",
           label: "Vai trò",
           type: "select",
-          filters: Object.values(UserRole).map((value) => ({
+          filters: [UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN].map((value) => ({
             text: value,
             value,
           })),
@@ -272,6 +278,12 @@ export const UserListPage: React.FC = () => {
     //     </span>
     //   ),
     // },
+    {
+      id: "staffCategory",
+      label: "Phân loại nhân sự",
+      minWidth: 160,
+      render: (row) => row.staffCategory === StaffCategory.DOCTOR ? "Bác sĩ" : "Nhân viên y tế",
+    },
     {
       id: "isActive",
       label: "Trạng thái",
@@ -463,10 +475,7 @@ export const UserListPage: React.FC = () => {
                 label="Phân quyền vai trò *"
                 onChange={(e) => setCreateRole(e.target.value as UserRole)}
               >
-                <MenuItem value={UserRole.DOCTOR}>Bác sĩ </MenuItem>
-                <MenuItem value={UserRole.STAFF}>
-                  Nhân viên tiếp đón / Dược
-                </MenuItem>
+                <MenuItem value={UserRole.STAFF}>Nhân viên (STAFF)</MenuItem>
                 <MenuItem value={UserRole.MANAGER}>
                   Trưởng phòng / Quản lý
                 </MenuItem>
@@ -476,6 +485,19 @@ export const UserListPage: React.FC = () => {
                 </MenuItem>
               </Select>
             </FormControl>
+
+            {createRole === UserRole.STAFF && (
+              <FormControl fullWidth size="small" className="mt-3">
+                <InputLabel id="create-staff-category-label">Loại nhân sự *</InputLabel>
+                <Select labelId="create-staff-category-label" value={createStaffCategory} label="Loại nhân sự *"
+                  onChange={(e) => setCreateStaffCategory(e.target.value as StaffCategory)}>
+                  <MenuItem value={StaffCategory.MEDICAL_STAFF}>Nhân viên y tế</MenuItem>
+                  <MenuItem value={StaffCategory.DOCTOR}>Bác sĩ</MenuItem>
+                </Select>
+              </FormControl>
+            )}
+
+
 
             {/* <FormControl fullWidth size="small">
               <InputLabel id="create-pos-label">Chức vụ</InputLabel>
@@ -586,13 +608,8 @@ export const UserListPage: React.FC = () => {
                 label="Vai trò"
                 onChange={(e) => setEditRole(e.target.value as UserRole)}
               >
-                <MenuItem value={UserRole.DOCTOR}>
-                  Bác sĩ
-                </MenuItem>
-                <MenuItem value={UserRole.STAFF}>
-                  Nhân viên tiếp đón 
-                </MenuItem>
-                <MenuItem value={UserRole.MANAGER}>Quản lý </MenuItem>
+                <MenuItem value={UserRole.STAFF}>Nhân viên (STAFF)</MenuItem>
+                <MenuItem value={UserRole.MANAGER}>Quản lý (MANAGER)</MenuItem>
                 <MenuItem value={UserRole.ADMIN}>
                   Quản trị viên 
                 </MenuItem>
@@ -601,6 +618,19 @@ export const UserListPage: React.FC = () => {
                 </MenuItem>
               </Select>
             </FormControl>
+
+            {editRole === UserRole.STAFF && (
+              <FormControl fullWidth size="small" className="mt-3">
+                <InputLabel id="edit-staff-category-label">Loại nhân sự *</InputLabel>
+                <Select labelId="edit-staff-category-label" value={editStaffCategory} label="Loại nhân sự *"
+                  onChange={(e) => setEditStaffCategory(e.target.value as StaffCategory)}>
+                  <MenuItem value={StaffCategory.MEDICAL_STAFF}>Nhân viên y tế</MenuItem>
+                  <MenuItem value={StaffCategory.DOCTOR}>Bác sĩ</MenuItem>
+                </Select>
+              </FormControl>
+            )}
+
+
 
             {/* <FormControl fullWidth size="small">
               <InputLabel id="edit-pos-label">Chức vụ</InputLabel>
