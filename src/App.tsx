@@ -73,6 +73,7 @@ import { InvoiceDetailPage } from "@/features/invoices/pages/InvoiceDetailPage";
 import { PharmacyDashboard } from "@/features/pharmacy/pages/PharmacyDashboard";
 import { DoctorShiftManagement } from "@/features/doctors/pages/DoctorShiftManagement";
 import { DoctorScheduleCalendar } from "@/features/appointments/pages/DoctorScheduleCalendar";
+import { OperationsInsightsPage } from "@/features/dashboard/pages/OperationsInsightsPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -103,6 +104,7 @@ export const routeElements = (
     >
       <Route index element={<HomeRedirect />} />
       <Route path="dashboard" element={<DashboardPage />} />
+      <Route path="operations-insights" element={<RoleRoute roles={[UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER]}><OperationsInsightsPage /></RoleRoute>} />
       <Route path="ai-assistant" element={<RoleRoute roles={[UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN]}><DoctorAiChatPage /></RoleRoute>} />
       <Route path="ai-knowledge" element={<RoleRoute roles={[UserRole.STAFF, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN]}><KnowledgeBasePage /></RoleRoute>} />
 

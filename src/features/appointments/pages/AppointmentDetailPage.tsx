@@ -9,6 +9,8 @@ import AssignmentIcon from "@mui/icons-material/Assignment";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import HealingIcon from "@mui/icons-material/Healing";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
+import MicNoneOutlinedIcon from "@mui/icons-material/MicNoneOutlined";
+import AttachFileOutlinedIcon from "@mui/icons-material/AttachFileOutlined";
 import {
   Alert,
   Box,
@@ -30,7 +32,7 @@ import {
   Typography,
 } from "@mui/material";
 import dayjs from "dayjs";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   STATUS_LABELS,
@@ -42,6 +44,7 @@ import {
 } from "../hooks/useAppointments";
 import { examinationsApi } from "@/api/endpoints/examinations.api";
 import { doctorAiChatApi } from "@/api/endpoints/ai-chat.api";
+import { convertToWav } from "@/features/ai-chat/audio-utils";
 
 const pharmacyStatusLabel: Record<string, string> = {
   PROCESSING: "Nhà thuốc đang xử lý",
@@ -70,6 +73,22 @@ export const AppointmentDetailPage: React.FC = () => {
   const [aiSupportBusy, setAiSupportBusy] = useState(false);
   const [aiSupportError, setAiSupportError] = useState("");
   const [aiSupportDraft, setAiSupportDraft] = useState<Record<string, string | string[]> | null>(null);
+  const [scribeRecording, setScribeRecording] = useState(false);
+  const [scribeAudioFile, setScribeAudioFile] = useState<File | null>(null);
+  const [scribeTranscript, setScribeTranscript] = useState("");
+  const [externalHistoryText, setExternalHistoryText] = useState("");
+  const [historyUploadBusy, setHistoryUploadBusy] = useState(false);
+  const scribeRecorderRef = useRef<MediaRecorder | null>(null);
+  const scribeStreamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => () => {
+    const recorder = scribeRecorderRef.current;
+    if (recorder?.state === "recording") {
+      recorder.onstop = null;
+      recorder.stop();
+    }
+    scribeStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
 
   if (isLoading) {
     return (
@@ -145,14 +164,22 @@ export const AppointmentDetailPage: React.FC = () => {
     setTriageDialogOpen(false);
   };
 
-  const requestAiClinicalSupport = async () => {
+  const requestAiClinicalSupport = async (recordingFile: File | null = scribeAudioFile) => {
     setAiSupportBusy(true);
     setAiSupportError("");
     setAiSupportDraft(null);
     try {
+      let transcript = scribeTranscript;
+      if (recordingFile && !transcript) {
+        const recognized = await doctorAiChatApi.transcribeAudio(recordingFile);
+        transcript = recognized.text.trim();
+        setScribeTranscript(transcript);
+        if (!transcript) throw new Error("AI chưa nhận diện được lời thoại trong bản ghi.");
+      }
       const visitLines = [
         `Bệnh nhân: ${appointment.patient?.fullName || "Không rõ"}`,
         `Lý do khám: ${appointment.triageResult?.chiefComplaint || appointment.notes || "Chưa ghi nhận"}`,
+        transcript ? `LỜI THOẠI ĐÃ NHẬN DIỆN:\n${transcript}` : "",
         appointment.triageResult?.bloodPressure ? `Huyết áp: ${appointment.triageResult.bloodPressure}` : "",
         appointment.triageResult?.heartRate ? `Mạch: ${appointment.triageResult.heartRate} lần/phút` : "",
         appointment.triageResult?.temperature ? `Nhiệt độ: ${appointment.triageResult.temperature}°C` : "",
@@ -167,13 +194,82 @@ export const AppointmentDetailPage: React.FC = () => {
         .slice(0, 15)
         .map((exam) => `- ${exam.examinedAt ? dayjs(exam.examinedAt).format("DD/MM/YYYY") : "Không rõ ngày"}: ${exam.diagnosis || "Chưa ghi chẩn đoán"}${exam.icd10Code ? ` (${exam.icd10Code})` : ""}${exam.clinicalNotes ? `; ghi chú: ${exam.clinicalNotes}` : ""}`)
         .join("\n");
-      const history = priorHistory || "Hệ thống chưa ghi nhận phiếu khám trước đó cho bệnh nhân này.";
+      const history = [
+        (priorHistory || "Hệ thống chưa ghi nhận phiếu khám trước đó cho bệnh nhân này.").slice(0, 6000),
+        externalHistoryText ? `HỒ SƠ / KẾT QUẢ TỪ TUYẾN TRƯỚC (OCR CHƯA XÁC MINH):\n${externalHistoryText.slice(0, 6000)}` : "",
+      ].filter(Boolean).join("\n\n");
       const response = await doctorAiChatApi.draftEmr(visitLines.slice(0, 12000), history.slice(0, 12000));
       setAiSupportDraft(response.draft);
     } catch (error) {
       setAiSupportError(error instanceof Error ? error.message : "Không tạo được gợi ý lâm sàng.");
     } finally {
       setAiSupportBusy(false);
+    }
+  };
+
+  const startScribeRecording = async () => {
+    setAiSupportError("");
+    setScribeAudioFile(null);
+    setScribeTranscript("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      scribeStreamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      scribeRecorderRef.current = recorder;
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = () => {
+        void (async () => {
+          try {
+            const wav = await convertToWav(new Blob(chunks, { type: recorder.mimeType }));
+            setScribeAudioFile(wav);
+          } catch {
+            setAiSupportError("Không chuyển được bản ghi thành WAV. Hãy thử ghi lại.");
+          } finally {
+            stream.getTracks().forEach((track) => track.stop());
+            scribeStreamRef.current = null;
+            setScribeRecording(false);
+          }
+        })();
+      };
+      recorder.start();
+      setScribeRecording(true);
+    } catch {
+      setAiSupportError("Không mở được micro. Hãy cấp quyền micro và dùng HTTPS hoặc localhost.");
+    }
+  };
+
+  const stopScribeRecording = () => {
+    if (scribeRecorderRef.current?.state === "recording") scribeRecorderRef.current.stop();
+  };
+
+  const addExternalHistoryDocuments = async (files: FileList | null) => {
+    if (!files?.length || historyUploadBusy) return;
+    setHistoryUploadBusy(true);
+    setAiSupportError("");
+    try {
+      const extracted: string[] = [];
+      for (const file of Array.from(files)) {
+        if (file.size > 15 * 1024 * 1024) throw new Error(`${file.name}: tệp vượt quá giới hạn 15 MB.`);
+        const uploaded = await doctorAiChatApi.upload(file);
+        const deadline = Date.now() + 90000;
+        let ready = false;
+        while (Date.now() < deadline) {
+          const status = await doctorAiChatApi.processingStatus(uploaded.id);
+          if (status.status === "READY") { ready = true; break; }
+          if (status.status === "FAILED") throw new Error(`OCR thất bại với tệp ${file.name}.`);
+          await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        }
+        if (!ready) throw new Error(`OCR đang xử lý quá lâu với tệp ${file.name}.`);
+        const result = await doctorAiChatApi.getOcrResult(uploaded.id);
+        if (!result.text?.trim()) throw new Error(`Không trích xuất được văn bản từ ${file.name}.`);
+        extracted.push(`[${file.name} — OCR chưa xác minh]\n${result.text.trim()}`);
+      }
+      setExternalHistoryText((current) => [current, ...extracted].filter(Boolean).join("\n\n"));
+    } catch (error) {
+      setAiSupportError(error instanceof Error ? error.message : "Không xử lý được hồ sơ tải lên.");
+    } finally {
+      setHistoryUploadBusy(false);
     }
   };
 
@@ -822,10 +918,27 @@ export const AppointmentDetailPage: React.FC = () => {
                 <Typography variant="body2" color="text.secondary">Tổng hợp ghi chú, sinh hiệu và tiền sử để đưa ra bản nháp tham khảo.</Typography>
               </div>
             </Stack>
-            <Button variant="contained" color="secondary" onClick={() => void requestAiClinicalSupport()} disabled={aiSupportBusy} startIcon={aiSupportBusy ? <CircularProgress size={16} color="inherit" /> : <SmartToyOutlinedIcon />}>
-              {aiSupportBusy ? "Đang phân tích…" : "Tạo gợi ý lâm sàng"}
-            </Button>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", sm: "auto" } }}>
+              <Button fullWidth variant="outlined" color={scribeRecording ? "error" : "secondary"} onClick={scribeRecording ? stopScribeRecording : () => void startScribeRecording()} disabled={aiSupportBusy} startIcon={scribeRecording ? <CircularProgress size={16} color="inherit" /> : <MicNoneOutlinedIcon />}>
+                {scribeRecording ? "Dừng ghi hội thoại" : "Ghi hội thoại"}
+              </Button>
+              <Button fullWidth variant="contained" color="secondary" onClick={() => void requestAiClinicalSupport()} disabled={aiSupportBusy || scribeRecording || historyUploadBusy} startIcon={aiSupportBusy ? <CircularProgress size={16} color="inherit" /> : <SmartToyOutlinedIcon />}>
+                {aiSupportBusy ? "Đang tạo bản nháp…" : scribeAudioFile ? "Chép lời thoại & tạo EMR" : "Tóm tắt bệnh sử & tạo EMR"}
+              </Button>
+            </Stack>
           </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { xs: "stretch", sm: "center" } }}>
+            <Button component="label" variant="outlined" size="small" disabled={historyUploadBusy || aiSupportBusy} startIcon={historyUploadBusy ? <CircularProgress size={16} /> : <AttachFileOutlinedIcon />}>
+              {historyUploadBusy ? "Đang đọc hồ sơ…" : "Thêm xét nghiệm / hồ sơ cũ"}
+              <input hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx" onChange={(event) => { void addExternalHistoryDocuments(event.target.files); event.currentTarget.value = ""; }} />
+            </Button>
+            <Typography variant="caption" color="text.secondary">OCR tối đa 15 MB/tệp; nội dung tải lên được đánh dấu chưa xác minh.</Typography>
+          </Stack>
+          <Typography variant="caption" color="text.secondary">Ghi âm hội thoại, dừng lại rồi tạo bản nháp. AI phiên âm lời nói, tổng hợp ghi chú, tối đa 15 phiếu khám trước và hồ sơ cũ đã tải lên.</Typography>
+          {scribeRecording && <Alert severity="info">Đang ghi âm hội thoại khám. Bấm “Dừng ghi hội thoại” để hoàn tất bản ghi.</Alert>}
+          {scribeAudioFile && !aiSupportBusy && <Chip size="small" color="secondary" variant="outlined" label={`Bản ghi sẵn sàng: ${scribeAudioFile.name}`} sx={{ alignSelf: "flex-start" }} />}
+          {scribeTranscript && <TextField label="Lời thoại AI nhận diện (có thể rà soát)" multiline minRows={2} maxRows={6} value={scribeTranscript} onChange={(event) => setScribeTranscript(event.target.value)} size="small" />}
+          {externalHistoryText && <><Alert severity="warning">Văn bản dưới đây được trích xuất bằng OCR, chưa được xác minh. Hãy đối chiếu với tài liệu gốc trước khi dùng.</Alert><TextField label="Hồ sơ cũ / kết quả OCR (có thể rà soát)" multiline minRows={3} maxRows={8} value={externalHistoryText} onChange={(event) => setExternalHistoryText(event.target.value)} size="small" /></>}
           <Alert severity="warning">AI chỉ hỗ trợ tổng hợp thông tin và tạo bản nháp. Bác sĩ cần đối chiếu hồ sơ, khám bệnh nhân và tự quyết định chẩn đoán, điều trị cuối cùng.</Alert>
           {aiSupportError && <Alert severity="error">{aiSupportError}</Alert>}
           {aiSupportDraft && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

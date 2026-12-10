@@ -104,8 +104,8 @@ async function waitForChatJob(jobId: string): Promise<DoctorChatResponse> {
 }
 
 export const doctorAiChatApi = {
-  async draftEmr(notes: string, medicalHistory?: string): Promise<EmrDraftResult> {
-    const response = await api.post('/ai/assistant/emr/draft', { notes, medical_history: medicalHistory });
+  async draftEmr(notes: string, medicalHistory?: string, signal?: AbortSignal): Promise<EmrDraftResult> {
+    const response = await api.post('/ai/assistant/emr/draft', { notes, medical_history: medicalHistory }, { signal });
     return unwrap<EmrDraftResult>(response.data);
   },
   async upload(file: File): Promise<{ id: string; status: string }> {
@@ -138,18 +138,25 @@ export const doctorAiChatApi = {
   async submitAsyncChat(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true, thinkingMode = false, useRag = true): Promise<{ job_id: string; status: string }> {
     return enqueueChat(message, conversationId, documentIds, useLlm, thinkingMode, useRag);
   },
-  async getAsyncChatStatus(jobId: string): Promise<{ job_id: string; status: 'queued' | 'processing' | 'completed' | 'failed'; result: DoctorChatResponse | null; error?: string }> {
+  async getAsyncChatStatus(jobId: string): Promise<{ job_id: string; status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled'; result: DoctorChatResponse | null; error?: string }> {
     const response = await api.get(`/ai/assistant/jobs/${jobId}`);
     return unwrap(response.data);
   },
-  async transcribeAudio(file: File): Promise<{ text: string; model: string }> {
-    const form = new FormData(); form.append('file', file, 'recording.wav');
-    const response = await api.post('/ai/assistant/audio/transcribe', form, { timeout: 300000 });
+  async cancelAsyncChat(jobId: string): Promise<void> {
+    await api.post(`/ai/assistant/jobs/${jobId}/cancel`);
+  },
+  async transcribeAudio(file: File, signal?: AbortSignal): Promise<{ text: string; model: string }> {
+    const form = new FormData(); form.append('file', file, file.name || 'recording.wav');
+    const response = await api.post('/ai/assistant/audio/transcribe', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000, signal,
+    });
     return unwrap(response.data);
   },
-  async translateAudio(file: File, sourceLanguage: string, targetLanguage: string): Promise<{ text: string; model: string }> {
-    const form = new FormData(); form.append('file', file, 'recording.wav'); form.append('source_language', sourceLanguage); form.append('target_language', targetLanguage);
-    const response = await api.post('/ai/assistant/audio/translate', form, { timeout: 300000 });
+  async translateAudio(file: File, sourceLanguage: string, targetLanguage: string, signal?: AbortSignal): Promise<{ text: string; model: string }> {
+    const form = new FormData(); form.append('file', file, file.name || 'recording.wav'); form.append('source_language', sourceLanguage); form.append('target_language', targetLanguage);
+    const response = await api.post('/ai/assistant/audio/translate', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000, signal,
+    });
     return unwrap(response.data);
   },
 

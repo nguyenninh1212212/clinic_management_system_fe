@@ -18,6 +18,7 @@ import HealingOutlinedIcon from "@mui/icons-material/HealingOutlined";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import LibraryBooksOutlinedIcon from "@mui/icons-material/LibraryBooksOutlined";
+import InsightsOutlinedIcon from "@mui/icons-material/InsightsOutlined";
 import { UserRole } from "@/types";
 import { usePermission } from "@/hooks/usePermission";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -66,6 +67,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: "Bảng điều khiển",
           path: "/dashboard",
           icon: <DashboardOutlinedIcon fontSize="small" />,
+        },
+        {
+          label: "Dự báo vận hành",
+          path: "/operations-insights",
+          icon: <InsightsOutlinedIcon fontSize="small" />,
+          visible: isManager || isSuperAdmin || currentUser?.role === UserRole.ADMIN,
         },
       ],
     },

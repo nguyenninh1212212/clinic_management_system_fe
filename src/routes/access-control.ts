@@ -61,6 +61,7 @@ const managementRoles = [
 
 export const pageAccess: Record<string, AccessRule> = {
   "/dashboard": { roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN] },
+  "/operations-insights": { roles: managementRoles },
   "/patients": { roles: clinicalRoles },
   "/appointments": { roles: clinicalRoles },
   "/doctor-schedule": { roles: clinicalRoles },
