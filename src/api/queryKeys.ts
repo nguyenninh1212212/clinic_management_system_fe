@@ -1,5 +1,15 @@
 // src/api/queryKeys.ts
 export const queryKeys = {
+  aiChat: {
+    all: (userId: string) => ['ai-chat', userId] as const,
+    conversations: (userId: string) => [...queryKeys.aiChat.all(userId), 'conversations'] as const,
+    messages: (userId: string, id: string, before?: string) => [...queryKeys.aiChat.all(userId), 'messages', id, before ?? 'latest'] as const,
+    knowledgeBases: (userId: string) => [...queryKeys.aiChat.all(userId), 'knowledge-bases'] as const,
+    knowledgeBaseList: (userId: string, page: number, limit: number) => [...queryKeys.aiChat.knowledgeBases(userId), page, limit] as const,
+    documents: (userId: string, baseId: string) => [...queryKeys.aiChat.all(userId), 'knowledge-base-documents', baseId] as const,
+    ocrResult: (userId: string, documentId: string) => [...queryKeys.aiChat.all(userId), 'ocr-result', documentId] as const,
+    documentContent: (userId: string, documentId: string) => [...queryKeys.aiChat.all(userId), 'document-content', documentId] as const,
+  },
   auth: {
     me: ['auth', 'me'] as const,
     providers: ['auth', 'providers'] as const,

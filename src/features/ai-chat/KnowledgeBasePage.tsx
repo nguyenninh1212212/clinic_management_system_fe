@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Box, Button, Chip, CircularProgress, Checkbox, FormControl, FormControlLabel, IconButton, InputLabel, MenuItem, Pagination, Paper, Select, Stack, TextField, Typography } from '@mui/material';
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
@@ -8,9 +9,12 @@ import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { usePermission } from '@/hooks/usePermission';
 import { UserRole, type PaginationMeta } from '@/types';
 import { doctorAiChatApi, type KnowledgeBase, type KnowledgeDocument } from '@/api/endpoints/ai-chat.api';
+import { queryKeys } from '@/api/queryKeys';
 
 export function KnowledgeBasePage() {
+  const queryClient = useQueryClient();
   const { currentUser } = usePermission();
+  const queryUserId = currentUser?.id ?? 'anonymous';
   const isAdmin = currentUser?.role === UserRole.ADMIN;
   const canManage = isAdmin || (currentUser?.role === UserRole.STAFF && currentUser.staffCategory === 'DOCTOR');
   const [bases, setBases] = useState<KnowledgeBase[]>([]);
@@ -25,6 +29,7 @@ export function KnowledgeBasePage() {
   const [visibility, setVisibility] = useState(isAdmin ? 'HOSPITAL' : 'DOCTOR_INTERNAL');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [deletingDocumentId, setDeletingDocumentId] = useState('');
   const [creatingBase, setCreatingBase] = useState(false);
   const [deletingBase, setDeletingBase] = useState(false);
   const [selectedDeleteBaseIds, setSelectedDeleteBaseIds] = useState<string[]>([]);
@@ -35,14 +40,40 @@ export function KnowledgeBasePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const previousQueryUserId = useRef(queryUserId);
   const selectedDocument = useMemo(() => documents.find((doc) => doc.id === selectedDocumentId), [documents, selectedDocumentId]);
   const selectedDocumentStatus = selectedDocument?.status;
   const selectedBase = useMemo(() => bases.find((base) => base.id === selectedBaseId) ?? selectedBaseSnapshot ?? undefined, [bases, selectedBaseId, selectedBaseSnapshot]);
 
+  const basesQuery = useQuery({
+    queryKey: queryKeys.aiChat.knowledgeBaseList(queryUserId, basePage, basePageSize),
+    queryFn: () => doctorAiChatApi.listKnowledgeBases(basePage, basePageSize),
+  });
+  const documentsQuery = useQuery({
+    queryKey: queryKeys.aiChat.documents(queryUserId, selectedBaseId),
+    queryFn: () => doctorAiChatApi.listKnowledgeDocuments(selectedBaseId),
+    enabled: Boolean(selectedBaseId),
+    refetchInterval: (query) => query.state.data?.some((doc) => ['PROCESSING', 'PENDING'].includes(doc.status)) ? 2500 : false,
+  });
+  const ocrQuery = useQuery({
+    queryKey: queryKeys.aiChat.ocrResult(queryUserId, selectedDocumentId),
+    queryFn: () => doctorAiChatApi.getOcrResult(selectedDocumentId),
+    enabled: Boolean(selectedDocumentId && selectedDocumentStatus === 'READY'),
+  });
+  const originalQuery = useQuery({
+    queryKey: queryKeys.aiChat.documentContent(queryUserId, selectedDocumentId),
+    queryFn: () => doctorAiChatApi.getOriginal(selectedDocumentId),
+    enabled: Boolean(selectedDocumentId && selectedDocumentStatus === 'READY'),
+  });
+
   const loadBases = useCallback(async (page = basePage, limit = basePageSize) => {
     setLoading(true); setError('');
     try {
-      const result = await doctorAiChatApi.listKnowledgeBases(page, limit);
+      const result = await queryClient.fetchQuery({
+        queryKey: queryKeys.aiChat.knowledgeBaseList(queryUserId, page, limit),
+        queryFn: () => doctorAiChatApi.listKnowledgeBases(page, limit),
+        staleTime: 0,
+      });
       setBases(result.data);
       setBasePagination(result.pagination);
       setSelectedBaseId((current) => {
@@ -55,41 +86,69 @@ export function KnowledgeBasePage() {
       });
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không tải được danh sách kho tri thức.'); }
     finally { setLoading(false); }
-  }, [basePage, basePageSize]);
+  }, [basePage, basePageSize, queryClient, queryUserId]);
 
   const loadDocuments = useCallback(async (baseId: string) => {
     if (!baseId) { setDocuments([]); return; }
     try {
-      const result = await doctorAiChatApi.listKnowledgeDocuments(baseId);
+      const result = await queryClient.fetchQuery({
+        queryKey: queryKeys.aiChat.documents(queryUserId, baseId),
+        queryFn: () => doctorAiChatApi.listKnowledgeDocuments(baseId),
+        staleTime: 0,
+      });
       setDocuments(result);
       setSelectedDocumentId((current) => current && result.some((item) => item.id === current) ? current : result[0]?.id ?? '');
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không tải được tài liệu trong kho.'); }
-  }, []);
+  }, [queryClient, queryUserId]);
 
-  useEffect(() => { void loadBases(basePage, basePageSize); }, [loadBases, basePage, basePageSize]);
+  useEffect(() => {
+    if (previousQueryUserId.current === queryUserId) return;
+    previousQueryUserId.current = queryUserId;
+    setBases([]); setSelectedBaseId(''); setSelectedBaseSnapshot(null);
+    setDocuments([]); setSelectedDocumentId(''); setOcrText('');
+  }, [queryUserId]);
+
+  useEffect(() => { setLoading(basesQuery.isFetching); }, [basesQuery.isFetching]);
+  useEffect(() => {
+    if (!basesQuery.data) return;
+    setBases(basesQuery.data.data);
+    setBasePagination(basesQuery.data.pagination);
+    setSelectedBaseId((current) => {
+      const selected = basesQuery.data.data.find((item) => item.id === current);
+      if (selected) setSelectedBaseSnapshot(selected);
+      if (current) return current;
+      const first = basesQuery.data.data[0];
+      if (first) setSelectedBaseSnapshot(first);
+      return first?.id ?? '';
+    });
+    setLoading(false);
+  }, [basesQuery.data]);
+  useEffect(() => { if (basesQuery.isError) { setLoading(false); setError(basesQuery.error instanceof Error ? basesQuery.error.message : 'Không tải được danh sách kho tri thức.'); } }, [basesQuery.error, basesQuery.isError]);
   useEffect(() => { setVisibility(isAdmin ? 'HOSPITAL' : 'DOCTOR_INTERNAL'); }, [isAdmin]);
   useEffect(() => { setSelectedDocumentId(''); setOcrText(''); void loadDocuments(selectedBaseId); }, [selectedBaseId, loadDocuments]);
   useEffect(() => {
-    if (!selectedBaseId || !documents.some((doc) => ['PROCESSING', 'PENDING'].includes(doc.status))) return;
-    const timer = window.setInterval(() => { void loadDocuments(selectedBaseId); }, 2500);
-    return () => window.clearInterval(timer);
-  }, [documents, selectedBaseId, loadDocuments]);
+    if (!documentsQuery.data) { if (!selectedBaseId) setDocuments([]); return; }
+    setDocuments(documentsQuery.data);
+    setSelectedDocumentId((current) => current && documentsQuery.data.some((item) => item.id === current) ? current : documentsQuery.data[0]?.id ?? '');
+  }, [documentsQuery.data, selectedBaseId]);
+  useEffect(() => { if (documentsQuery.isError) setError(documentsQuery.error instanceof Error ? documentsQuery.error.message : 'Không tải được tài liệu trong kho.'); }, [documentsQuery.error, documentsQuery.isError]);
+  useEffect(() => {
+    if (!ocrQuery.data) return;
+    setOcrText(ocrQuery.data.text ?? '');
+  }, [ocrQuery.data]);
+  useEffect(() => {
+    if (!originalQuery.data) { setPreviewUrl(''); setPreviewType(selectedDocumentId && selectedDocumentStatus === 'READY' ? '' : ''); return; }
+    const objectUrl = URL.createObjectURL(originalQuery.data);
+    setPreviewUrl(objectUrl);
+    setPreviewType(originalQuery.data.type);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [originalQuery.data, selectedDocumentId, selectedDocumentStatus]);
 
   useEffect(() => {
-    let cancelled = false;
-    let objectUrl = '';
     setPreviewUrl(''); setPreviewType(''); setOcrText('');
-    if (!selectedDocumentId || selectedDocumentStatus !== 'READY') return;
-    void doctorAiChatApi.getOcrResult(selectedDocumentId).then((result) => {
-      if (!cancelled) setOcrText(result.text ?? '');
-    }).catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : 'Không tải được nội dung OCR.'); });
-    void doctorAiChatApi.getOriginal(selectedDocumentId).then((blob) => {
-      objectUrl = URL.createObjectURL(blob);
-      if (!cancelled) { setPreviewUrl(objectUrl); setPreviewType(blob.type); }
-      else URL.revokeObjectURL(objectUrl);
-    }).catch(() => { if (!cancelled) setPreviewType('unavailable'); });
-    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [selectedDocumentId, selectedDocumentStatus]);
+    if (ocrQuery.isError) setError(ocrQuery.error instanceof Error ? ocrQuery.error.message : 'Không tải được nội dung OCR.');
+    if (originalQuery.isError) setPreviewType('unavailable');
+  }, [selectedDocumentId, selectedDocumentStatus, ocrQuery.error, ocrQuery.isError, originalQuery.isError]);
 
   async function createBase() {
     if (!baseName.trim() || createLock.current) return;
@@ -98,8 +157,12 @@ export function KnowledgeBasePage() {
       const base = await doctorAiChatApi.createKnowledgeBase(baseName.trim(), visibility);
       setSelectedBaseSnapshot(base);
       setSelectedBaseId(base.id); setBaseName('');
+      queryClient.setQueryData(queryKeys.aiChat.knowledgeBaseList(queryUserId, 1, basePageSize), (cached: { data: KnowledgeBase[]; pagination: PaginationMeta } | undefined) => cached
+        ? { ...cached, data: [base, ...cached.data.filter((item) => item.id !== base.id)], pagination: { ...cached.pagination, total: cached.pagination.total + (cached.data.some((item) => item.id === base.id) ? 0 : 1) } }
+        : cached);
       if (basePage !== 1) setBasePage(1);
       else void loadBases(1, basePageSize);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiChat.knowledgeBases(queryUserId) });
       setNotice(base.already_exists ? 'Kho cùng tên đã có; đã mở kho hiện có.' : 'Đã tạo kho tri thức.');
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không tạo được kho tri thức.'); }
     finally { createLock.current = false; setCreatingBase(false); }
@@ -112,6 +175,10 @@ export function KnowledgeBasePage() {
     setDeletingBase(true); setError(''); setNotice('');
     try {
       await doctorAiChatApi.deleteKnowledgeBase(selectedBase.id);
+      queryClient.setQueriesData({ queryKey: queryKeys.aiChat.knowledgeBases(queryUserId) }, (cached: { data: KnowledgeBase[]; pagination: PaginationMeta } | undefined) => cached
+        ? { ...cached, data: cached.data.filter((item) => item.id !== selectedBase.id), pagination: { ...cached.pagination, total: Math.max(0, cached.pagination.total - 1) } }
+        : cached);
+      queryClient.removeQueries({ queryKey: queryKeys.aiChat.documents(queryUserId, selectedBase.id) });
       setSelectedBaseId(''); setSelectedBaseSnapshot(null);
       setSelectedDeleteBaseIds((current) => current.filter((id) => id !== selectedBase.id));
       const remainingPages = Math.max(1, Math.ceil((basePagination.total - 1) / basePageSize));
@@ -156,7 +223,11 @@ export function KnowledgeBasePage() {
     try {
       for (const file of files) {
         if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name}: dung lượng tối đa 20 MB.`);
-        await doctorAiChatApi.uploadToKnowledgeBase(selectedBaseId, file);
+        const uploaded = await doctorAiChatApi.uploadToKnowledgeBase(selectedBaseId, file);
+        queryClient.setQueryData(queryKeys.aiChat.documents(queryUserId, selectedBaseId), (cached: KnowledgeDocument[] | undefined) => [
+          { id: uploaded.id, filename: file.name, status: uploaded.status, created_at: new Date().toISOString() },
+          ...(cached ?? []).filter((document) => document.id !== uploaded.id),
+        ]);
       }
       await loadDocuments(selectedBaseId);
       setNotice('Đã tải tệp lên. OCR và lập chỉ mục RAG đang chạy nền; danh sách sẽ tự cập nhật.');
@@ -164,11 +235,31 @@ export function KnowledgeBasePage() {
     finally { setUploading(false); }
   }
 
+  async function deleteDocument(document: KnowledgeDocument) {
+    if (!selectedBase?.can_manage || deletingDocumentId || uploading) return;
+    if (!window.confirm(`Xóa tài liệu “${document.filename}” khỏi kho tri thức và xóa tệp gốc trên T3 Storage?`)) return;
+    setDeletingDocumentId(document.id); setError(''); setNotice('');
+    try {
+      await doctorAiChatApi.deleteKnowledgeDocument(selectedBase.id, document.id);
+      queryClient.setQueriesData({ queryKey: queryKeys.aiChat.documents(queryUserId, selectedBase.id) }, (cached: KnowledgeDocument[] | undefined) => cached?.filter((item) => item.id !== document.id));
+      queryClient.removeQueries({ queryKey: queryKeys.aiChat.ocrResult(queryUserId, document.id) });
+      queryClient.removeQueries({ queryKey: queryKeys.aiChat.documentContent(queryUserId, document.id) });
+      setDocuments((current) => current.filter((item) => item.id !== document.id));
+      if (selectedDocumentId === document.id) setSelectedDocumentId('');
+      setNotice('Đã xóa tài liệu và tệp gốc khỏi kho lưu trữ.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không xóa được tài liệu.');
+    } finally { setDeletingDocumentId(''); }
+  }
+
   async function saveOcr() {
     if (!selectedDocument) return;
     setSaving(true); setError(''); setNotice('');
     try {
       await doctorAiChatApi.reviewOcr(selectedDocument.id, ocrText);
+      queryClient.setQueryData(queryKeys.aiChat.ocrResult(queryUserId, selectedDocument.id), (cached: { text: string; fields: Record<string, unknown>; confidence: number; document_type: string; verified: boolean; review_required: boolean } | undefined) => cached
+        ? { ...cached, text: ocrText, verified: true, review_required: false }
+        : cached);
       setNotice('Đã lưu văn bản đã duyệt và cập nhật chỉ mục RAG.');
       await loadDocuments(selectedBaseId);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không lưu được nội dung OCR.'); }
@@ -176,8 +267,8 @@ export function KnowledgeBasePage() {
   }
 
   return <Stack spacing={2.5}>
-    <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1}>
-      <Box sx={{ flex: 1 }}><Typography variant="h4" fontWeight={700}>Kho tri thức</Typography><Typography color="text.secondary">Tải tài liệu, rà soát OCR và lập chỉ mục để trợ lý tra cứu.</Typography></Box>
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
+      <Box sx={{ flex: 1 }}><Typography variant="h4" sx={{ fontWeight: 700 }}>Kho tri thức</Typography><Typography color="text.secondary">Tải tài liệu, rà soát OCR và lập chỉ mục để trợ lý tra cứu.</Typography></Box>
       <IconButton onClick={() => { void loadBases(basePage, basePageSize); if (selectedBaseId) void loadDocuments(selectedBaseId); }} aria-label="Làm mới"><RefreshOutlinedIcon /></IconButton>
     </Stack>
     {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
@@ -187,7 +278,7 @@ export function KnowledgeBasePage() {
         <Paper variant="outlined" sx={{ p: 2 }}><Stack spacing={1.5}>
           <Typography variant="h6">Kho tài liệu</Typography>
           <Typography variant="body2" color="text.secondary">Tích ở cột “Xem kho” để mở tài liệu; cột “Chọn xóa” dùng cho xóa hàng loạt.</Typography>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={10}>
+          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
             <Typography variant="body2" color="text.secondary">{basePagination.total ? `${(basePage - 1) * basePageSize + 1}–${Math.min(basePage * basePageSize, basePagination.total)} / ${basePagination.total} kho` : 'Chưa có kho'}</Typography>
             {basePagination.totalPages > 1 && <Pagination size="small" count={basePagination.totalPages} page={basePage} onChange={(_event, page) => setBasePage(page)} color="primary" />}
             <Select size="small" value={basePageSize} onChange={(event) => { setBasePageSize(Number(event.target.value)); setBasePage(1); }} aria-label="Số kho mỗi trang" sx={{ minWidth: 76 }}>
@@ -197,18 +288,18 @@ export function KnowledgeBasePage() {
           <Stack spacing={1} aria-label="Danh sách kho tri thức" aria-busy={loading}>
             {loading && <Box sx={{ py: 3, display: 'grid', placeItems: 'center' }}><CircularProgress size={22} /></Box>}
             {!loading && bases.map((base) => <Paper key={base.id} variant="outlined" sx={{ px: 1, py: 0.75, borderColor: selectedBaseId === base.id ? 'primary.main' : 'divider', bgcolor: selectedBaseId === base.id ? 'action.selected' : 'background.paper' }}>
-              <Stack direction="row" alignItems="center" spacing={0.75}>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
                 <Checkbox size="small" checked={selectedBaseId === base.id}
                   onChange={(event) => { setSelectedBaseId(event.target.checked ? base.id : ''); setSelectedBaseSnapshot(event.target.checked ? base : null); }}
-                  inputProps={{ 'aria-label': `Chọn kho ${base.name} để xem tài liệu` }} />
+                  slotProps={{ input: { 'aria-label': `Chọn kho ${base.name} để xem tài liệu` } }} />
                 <Box sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => { setSelectedBaseId(base.id); setSelectedBaseSnapshot(base); }}>
-                  <Typography fontWeight={600} noWrap title={base.name}>{base.name}</Typography>
-                  <Stack direction="row" spacing={0.75} alignItems="center"><Typography variant="caption" color="text.secondary">ID: {base.id.slice(0, 8)}</Typography><Chip size="small" variant="outlined" label={base.visibility} /></Stack>
+                  <Typography sx={{ fontWeight: 600 }} noWrap title={base.name}>{base.name}</Typography>
+                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}><Typography variant="caption" color="text.secondary">ID: {base.id.slice(0, 8)}</Typography><Chip size="small" variant="outlined" label={base.visibility} /></Stack>
                 </Box>
                 {base.can_manage
                   ? <Checkbox size="small" checked={selectedDeleteBaseIds.includes(base.id)} disabled={deletingBase || uploading || creatingBase}
                     onChange={(event) => setSelectedDeleteBaseIds((current) => event.target.checked ? [...new Set([...current, base.id])] : current.filter((id) => id !== base.id))}
-                    inputProps={{ 'aria-label': `Chọn kho ${base.name} để xóa` }} />
+                    slotProps={{ input: { 'aria-label': `Chọn kho ${base.name} để xóa` } }} />
                   : <Typography variant="caption" color="text.disabled" sx={{ px: 1 }}>Chỉ xem</Typography>}
               </Stack>
             </Paper>)}
@@ -223,7 +314,7 @@ export function KnowledgeBasePage() {
             <Button startIcon={<AddOutlinedIcon />} variant="outlined" onClick={() => void createBase()} disabled={!baseName.trim() || creatingBase || deletingBase}>{creatingBase ? <CircularProgress size={18} /> : null}{creatingBase ? 'Đang tạo...' : 'Tạo kho'}</Button></>}
         </Stack></Paper>
         <Paper variant="outlined" sx={{ p: 2 }}><Stack spacing={1.5}>
-          <Stack direction="row" alignItems="center"><Typography variant="h6" sx={{ flex: 1 }}>Tài liệu</Typography>
+          <Stack direction="row" sx={{ alignItems: 'center' }}><Typography variant="h6" sx={{ flex: 1 }}>Tài liệu</Typography>
             <Button component="label" startIcon={uploading ? <CircularProgress size={16} /> : <CloudUploadOutlinedIcon />} disabled={!canManage || !selectedBaseId || uploading}>
               Tải tài liệu<input hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx" onChange={(event) => void uploadFiles(event)} />
             </Button>
@@ -231,24 +322,24 @@ export function KnowledgeBasePage() {
           {!canManage && <Alert severity="info">Bạn có thể tra cứu các kho được cấp quyền; tải và duyệt tài liệu chỉ dành cho bác sĩ hoặc quản trị viên.</Alert>}
           {!documents.length && <Typography variant="body2" color="text.secondary">Kho chưa có tài liệu.</Typography>}
           {documents.map((doc) => <Paper key={doc.id} variant="outlined" onClick={() => setSelectedDocumentId(doc.id)} sx={{ p: 1.25, cursor: 'pointer', borderColor: selectedDocumentId === doc.id ? 'primary.main' : 'divider' }}>
-            <Stack direction="row" spacing={1} alignItems="center"><Box sx={{ flex: 1, minWidth: 0 }}><Typography noWrap fontWeight={600}>{doc.filename}</Typography><Typography variant="caption" color="text.secondary">{doc.type || 'Tài liệu'} · {new Date(doc.created_at).toLocaleString('vi-VN')}</Typography></Box><Chip size="small" label={doc.status === 'READY' ? 'Đã OCR' : doc.status === 'FAILED' ? 'Lỗi' : 'Đang xử lý'} color={doc.status === 'READY' ? 'success' : doc.status === 'FAILED' ? 'error' : 'default'} /></Stack>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Box sx={{ flex: 1, minWidth: 0 }}><Typography noWrap sx={{ fontWeight: 600 }}>{doc.filename}</Typography><Typography variant="caption" color="text.secondary">{doc.type || 'Tài liệu'} · {new Date(doc.created_at).toLocaleString('vi-VN')}</Typography></Box><Chip size="small" label={doc.status === 'READY' ? 'Đã OCR' : doc.status === 'FAILED' ? 'Lỗi' : 'Đang xử lý'} color={doc.status === 'READY' ? 'success' : doc.status === 'FAILED' ? 'error' : 'default'} />{selectedBase?.can_manage && <IconButton size="small" color="error" aria-label={`Xóa tài liệu ${doc.filename}`} disabled={Boolean(deletingDocumentId) || uploading || doc.status === 'PROCESSING'} onClick={(event) => { event.stopPropagation(); void deleteDocument(doc); }}>{deletingDocumentId === doc.id ? <CircularProgress size={18} /> : <DeleteOutlineIcon fontSize="small" />}</IconButton>}</Stack>
           </Paper>)}
         </Stack></Paper>
       </Stack>
       <Paper variant="outlined" sx={{ p: 2, minHeight: 440 }}>
-        {!selectedDocument && <Stack alignItems="center" justifyContent="center" sx={{ minHeight: 400 }}><Typography color="text.secondary">Chọn tài liệu để xem bản gốc và kết quả OCR.</Typography></Stack>}
+        {!selectedDocument && <Stack sx={{ minHeight: 400, alignItems: 'center', justifyContent: 'center' }}><Typography color="text.secondary">Chọn tài liệu để xem bản gốc và kết quả OCR.</Typography></Stack>}
         {selectedDocument && <Stack spacing={2}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1}><Box sx={{ flex: 1 }}><Typography variant="h6">Đối chiếu OCR</Typography><Typography variant="body2" color="text.secondary">{selectedDocument.filename}</Typography></Box><Chip label={selectedDocument.status === 'READY' ? 'OCR hoàn tất' : selectedDocument.status === 'FAILED' ? 'OCR thất bại' : 'Đang OCR'} color={selectedDocument.status === 'READY' ? 'success' : selectedDocument.status === 'FAILED' ? 'error' : 'default'} /></Stack>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}><Box sx={{ flex: 1 }}><Typography variant="h6">Đối chiếu OCR</Typography><Typography variant="body2" color="text.secondary">{selectedDocument.filename}</Typography></Box><Chip label={selectedDocument.status === 'READY' ? 'OCR hoàn tất' : selectedDocument.status === 'FAILED' ? 'OCR thất bại' : 'Đang OCR'} color={selectedDocument.status === 'READY' ? 'success' : selectedDocument.status === 'FAILED' ? 'error' : 'default'} /></Stack>
           {selectedDocument.status !== 'READY' && <Alert severity={selectedDocument.status === 'FAILED' ? 'error' : 'info'}>{selectedDocument.status === 'FAILED' ? 'Không xử lý được tài liệu. Hãy tải lên lại hoặc kiểm tra định dạng.' : 'Tài liệu đang được OCR và lập chỉ mục. Màn hình sẽ tự cập nhật.'}</Alert>}
           {selectedDocument.status === 'READY' && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', xl: '1fr 1fr' }, gap: 2 }}>
-            <Stack spacing={1}><Typography fontWeight={600}>Tài liệu gốc</Typography><Paper variant="outlined" sx={{ height: 520, overflow: 'hidden', display: 'grid', placeItems: 'center', bgcolor: 'grey.50' }}>
+            <Stack spacing={1}><Typography sx={{ fontWeight: 600 }}>Tài liệu gốc</Typography><Paper variant="outlined" sx={{ height: 520, overflow: 'hidden', display: 'grid', placeItems: 'center', bgcolor: 'grey.50' }}>
               {!previewUrl && previewType !== 'unavailable' && <CircularProgress size={24} />}
               {previewUrl && previewType.startsWith('image/') && <Box component="img" src={previewUrl} alt={selectedDocument.filename} sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />}
               {previewUrl && previewType === 'application/pdf' && <Box component="iframe" src={previewUrl} title={selectedDocument.filename} sx={{ width: '100%', height: '100%', border: 0 }} />}
               {previewUrl && !previewType.startsWith('image/') && previewType !== 'application/pdf' && <Button component="a" href={previewUrl} download={selectedDocument.filename}>Tải bản gốc để xem</Button>}
               {previewType === 'unavailable' && <Typography color="text.secondary">Không tải được bản gốc để xem.</Typography>}
             </Paper></Stack>
-            <Stack spacing={1}><Typography fontWeight={600}>Văn bản OCR · cần kiểm tra</Typography><TextField multiline minRows={18} maxRows={24} value={ocrText} onChange={(event) => setOcrText(event.target.value)} disabled={!canManage} fullWidth inputProps={{ 'aria-label': 'Văn bản OCR có thể chỉnh sửa' }} />
+            <Stack spacing={1}><Typography sx={{ fontWeight: 600 }}>Văn bản OCR · cần kiểm tra</Typography><TextField multiline minRows={18} maxRows={24} value={ocrText} onChange={(event) => setOcrText(event.target.value)} disabled={!canManage} fullWidth slotProps={{ htmlInput: { 'aria-label': 'Văn bản OCR có thể chỉnh sửa' } }} />
               {canManage && <Button variant="contained" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <SaveOutlinedIcon />} onClick={() => void saveOcr()} disabled={saving}>Lưu bản đã duyệt và cập nhật RAG</Button>}
             </Stack>
           </Box>}

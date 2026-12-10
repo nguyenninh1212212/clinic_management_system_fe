@@ -1,6 +1,6 @@
 // src/features/examinations/pages/ExaminationCreatePage.tsx
 import React, { useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -30,6 +30,7 @@ import { AppointmentStatus } from '@/types';
 
 export const ExaminationCreatePage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const preselectedApptId = searchParams.get('appointmentId') || '';
   const preselectedDocId = searchParams.get('doctorId') || '';
@@ -67,6 +68,25 @@ export const ExaminationCreatePage: React.FC = () => {
       setValue('doctorId', selectedAppt.doctorId);
     }
   }, [selectedAppt, preselectedDocId, setValue]);
+
+  useEffect(() => {
+    const aiDraft = (location.state as { aiDraft?: Record<string, string | string[]> } | null)?.aiDraft;
+    if (!aiDraft) return;
+    const text = (key: string) => {
+      const value = aiDraft[key];
+      return Array.isArray(value) ? value.join('\n') : typeof value === 'string' ? value : '';
+    };
+    const clinicalSections = [
+      ['Lý do khám', text('chief_complaint')],
+      ['Bệnh sử', text('history_of_present_illness')],
+      ['Tiền sử', text('medical_history_summary')],
+      ['Khám lâm sàng', text('examination')],
+      ['Nhận định tham khảo', text('assessment')],
+    ].filter(([, value]) => value.trim());
+    setValue('diagnosis', text('diagnosis') || text('assessment'), { shouldDirty: true });
+    setValue('clinicalNotes', clinicalSections.map(([label, value]) => `${label}: ${value}`).join('\n\n'), { shouldDirty: true });
+    setValue('treatmentPlan', text('plan'), { shouldDirty: true });
+  }, [location.state, setValue]);
 
   const onSubmit = async (values: ExaminationFormValues) => {
     try {

@@ -70,6 +70,12 @@ export interface OcrResult {
   review_required: boolean;
 }
 
+export interface EmrDraftResult {
+  draft: Record<string, string | string[]>;
+  review_required: true;
+  saved: false;
+}
+
 function unwrap<T>(value: unknown): T {
   const outer = value as { data?: { data?: T } | T } | undefined;
   const data = outer?.data;
@@ -77,7 +83,31 @@ function unwrap<T>(value: unknown): T {
   return data as T;
 }
 
+async function enqueueChat(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true, thinkingMode = false, useRag = true) {
+  const response = await api.post('/ai/assistant/async', {
+    message, document_ids: documentIds, use_llm: useLlm, thinking_mode: thinkingMode, use_rag: useRag,
+    ...(conversationId ? { conversation_id: conversationId } : {}),
+  });
+  return unwrap<{ job_id: string; status: string }>(response.data);
+}
+
+async function waitForChatJob(jobId: string): Promise<DoctorChatResponse> {
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < expiresAt) {
+    const response = await api.get(`/ai/assistant/jobs/${jobId}`);
+    const status = unwrap<{ status: string; result: DoctorChatResponse | null; error?: string }>(response.data);
+    if (status.status === 'completed' && status.result) return status.result;
+    if (status.status === 'failed') throw new Error(status.error || 'Không xử lý được yêu cầu AI.');
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+  }
+  throw new Error('AI xử lý quá lâu. Hãy mở lại lịch sử để kiểm tra kết quả.');
+}
+
 export const doctorAiChatApi = {
+  async draftEmr(notes: string, medicalHistory?: string): Promise<EmrDraftResult> {
+    const response = await api.post('/ai/assistant/emr/draft', { notes, medical_history: medicalHistory });
+    return unwrap<EmrDraftResult>(response.data);
+  },
   async upload(file: File): Promise<{ id: string; status: string }> {
     const form = new FormData(); form.append('file', file);
     const { data } = await api.post<ApiResponse<{ id: string; status: string }>>('/ai/assistant/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -101,11 +131,26 @@ export const doctorAiChatApi = {
     await api.delete(`/ai/assistant/conversations/${conversationId}`);
   },
 
-  async send(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true): Promise<DoctorChatResponse> {
-    const { data } = await api.post<ApiResponse<DoctorChatResponse>>('/ai/assistant',
-      { message, document_ids: documentIds, use_llm: useLlm, ...(conversationId ? { conversation_id: conversationId } : {}) },
-      { timeout: 300000 });
-    return data.data;
+  async send(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true, thinkingMode = false, useRag = true): Promise<DoctorChatResponse> {
+    const job = await enqueueChat(message, conversationId, documentIds, useLlm, thinkingMode, useRag);
+    return waitForChatJob(job.job_id);
+  },
+  async submitAsyncChat(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true, thinkingMode = false, useRag = true): Promise<{ job_id: string; status: string }> {
+    return enqueueChat(message, conversationId, documentIds, useLlm, thinkingMode, useRag);
+  },
+  async getAsyncChatStatus(jobId: string): Promise<{ job_id: string; status: 'queued' | 'processing' | 'completed' | 'failed'; result: DoctorChatResponse | null; error?: string }> {
+    const response = await api.get(`/ai/assistant/jobs/${jobId}`);
+    return unwrap(response.data);
+  },
+  async transcribeAudio(file: File): Promise<{ text: string; model: string }> {
+    const form = new FormData(); form.append('file', file, 'recording.wav');
+    const response = await api.post('/ai/assistant/audio/transcribe', form, { timeout: 300000 });
+    return unwrap(response.data);
+  },
+  async translateAudio(file: File, sourceLanguage: string, targetLanguage: string): Promise<{ text: string; model: string }> {
+    const form = new FormData(); form.append('file', file, 'recording.wav'); form.append('source_language', sourceLanguage); form.append('target_language', targetLanguage);
+    const response = await api.post('/ai/assistant/audio/translate', form, { timeout: 300000 });
+    return unwrap(response.data);
   },
 
   async listKnowledgeBases(page = 1, limit = 10): Promise<{ data: KnowledgeBase[]; pagination: PaginationMeta }> {
@@ -137,6 +182,9 @@ export const doctorAiChatApi = {
     const response = await api.post(`/ai/assistant/knowledge-bases/${id}/documents`, form,
       { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 75000 });
     return unwrap<{ id: string; status: string }>(response.data);
+  },
+  async deleteKnowledgeDocument(knowledgeBaseId: string, documentId: string): Promise<void> {
+    await api.delete(`/ai/assistant/knowledge-bases/${knowledgeBaseId}/documents/${documentId}`);
   },
   async processingStatus(id: string): Promise<{ status: string; job_status?: string; error_code?: string | null }> {
     const response = await api.get(`/ai/assistant/documents/${id}/processing-status`);

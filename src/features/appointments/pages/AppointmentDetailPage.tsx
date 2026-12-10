@@ -8,6 +8,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AssignmentIcon from "@mui/icons-material/Assignment";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import HealingIcon from "@mui/icons-material/Healing";
+import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import {
   Alert,
   Box,
@@ -39,6 +40,8 @@ import {
   useAppointment,
   useUpdateAppointmentStatus,
 } from "../hooks/useAppointments";
+import { examinationsApi } from "@/api/endpoints/examinations.api";
+import { doctorAiChatApi } from "@/api/endpoints/ai-chat.api";
 
 const pharmacyStatusLabel: Record<string, string> = {
   PROCESSING: "Nhà thuốc đang xử lý",
@@ -64,6 +67,9 @@ export const AppointmentDetailPage: React.FC = () => {
   const [height, setHeight] = useState<number | "">(165);
   const [chiefComplaint, setChiefComplaint] = useState("");
   const [triageNotes, setTriageNotes] = useState("");
+  const [aiSupportBusy, setAiSupportBusy] = useState(false);
+  const [aiSupportError, setAiSupportError] = useState("");
+  const [aiSupportDraft, setAiSupportDraft] = useState<Record<string, string | string[]> | null>(null);
 
   if (isLoading) {
     return (
@@ -137,6 +143,43 @@ export const AppointmentDetailPage: React.FC = () => {
       },
     });
     setTriageDialogOpen(false);
+  };
+
+  const requestAiClinicalSupport = async () => {
+    setAiSupportBusy(true);
+    setAiSupportError("");
+    setAiSupportDraft(null);
+    try {
+      const visitLines = [
+        `Bệnh nhân: ${appointment.patient?.fullName || "Không rõ"}`,
+        `Lý do khám: ${appointment.triageResult?.chiefComplaint || appointment.notes || "Chưa ghi nhận"}`,
+        appointment.triageResult?.bloodPressure ? `Huyết áp: ${appointment.triageResult.bloodPressure}` : "",
+        appointment.triageResult?.heartRate ? `Mạch: ${appointment.triageResult.heartRate} lần/phút` : "",
+        appointment.triageResult?.temperature ? `Nhiệt độ: ${appointment.triageResult.temperature}°C` : "",
+        appointment.triageResult?.spo2 ? `SpO₂: ${appointment.triageResult.spo2}%` : "",
+        appointment.examination?.diagnosis ? `Chẩn đoán hiện có: ${appointment.examination.diagnosis}` : "",
+        appointment.examination?.clinicalNotes ? `Ghi chú khám hiện có: ${appointment.examination.clinicalNotes}` : "",
+      ].filter(Boolean).join("\n");
+
+      const historyPage = await examinationsApi.findAll({ patientId: appointment.patientId, limit: 30, page: 1 });
+      const priorHistory = historyPage.data
+        .filter((exam) => exam.appointmentId !== appointment.id && (exam.diagnosis || exam.clinicalNotes))
+        .slice(0, 15)
+        .map((exam) => `- ${exam.examinedAt ? dayjs(exam.examinedAt).format("DD/MM/YYYY") : "Không rõ ngày"}: ${exam.diagnosis || "Chưa ghi chẩn đoán"}${exam.icd10Code ? ` (${exam.icd10Code})` : ""}${exam.clinicalNotes ? `; ghi chú: ${exam.clinicalNotes}` : ""}`)
+        .join("\n");
+      const history = priorHistory || "Hệ thống chưa ghi nhận phiếu khám trước đó cho bệnh nhân này.";
+      const response = await doctorAiChatApi.draftEmr(visitLines.slice(0, 12000), history.slice(0, 12000));
+      setAiSupportDraft(response.draft);
+    } catch (error) {
+      setAiSupportError(error instanceof Error ? error.message : "Không tạo được gợi ý lâm sàng.");
+    } finally {
+      setAiSupportBusy(false);
+    }
+  };
+
+  const aiDraftText = (key: string) => {
+    const value = aiSupportDraft?.[key];
+    return Array.isArray(value) ? value.join("\n") : typeof value === "string" ? value : "";
   };
 
   // Status timeline steps
@@ -770,6 +813,42 @@ export const AppointmentDetailPage: React.FC = () => {
           </CardContent>
         </Card>
       </div>
+
+      <Card className="border-violet-200 bg-violet-50/40">
+        <CardContent className="p-5 sm:p-6 space-y-4">
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} className="items-start sm:items-center justify-between">
+            <Stack direction="row" spacing={1.25} className="items-center">
+              <SmartToyOutlinedIcon color="secondary" />
+              <div>
+                <Typography variant="subtitle1" className="font-bold text-slate-900">AI hỗ trợ bác sĩ</Typography>
+                <Typography variant="body2" color="text.secondary">Tổng hợp ghi chú, sinh hiệu và tiền sử để đưa ra bản nháp tham khảo.</Typography>
+              </div>
+            </Stack>
+            <Button variant="contained" color="secondary" onClick={() => void requestAiClinicalSupport()} disabled={aiSupportBusy} startIcon={aiSupportBusy ? <CircularProgress size={16} color="inherit" /> : <SmartToyOutlinedIcon />}>
+              {aiSupportBusy ? "Đang phân tích…" : "Tạo gợi ý lâm sàng"}
+            </Button>
+          </Stack>
+          <Alert severity="warning">AI chỉ hỗ trợ tổng hợp thông tin và tạo bản nháp. Bác sĩ cần đối chiếu hồ sơ, khám bệnh nhân và tự quyết định chẩn đoán, điều trị cuối cùng.</Alert>
+          {aiSupportError && <Alert severity="error">{aiSupportError}</Alert>}
+          {aiSupportDraft && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              ["Gợi ý chẩn đoán", aiDraftText("diagnosis") || aiDraftText("assessment")],
+              ["Bệnh sử hiện tại", aiDraftText("history_of_present_illness")],
+              ["Tóm tắt tiền sử", aiDraftText("medical_history_summary")],
+              ["Khám lâm sàng", aiDraftText("examination")],
+              ["Kế hoạch tham khảo", aiDraftText("plan")],
+              ["Thông tin cần bổ sung", aiDraftText("missing_information")],
+            ].filter(([, value]) => Boolean(value)).map(([label, value]) => <Box key={label} className="rounded-lg border border-violet-100 bg-white p-3">
+              <Typography variant="caption" className="font-semibold uppercase tracking-wide text-slate-500">{label}</Typography>
+              <Typography variant="body2" className="mt-1 whitespace-pre-line text-slate-800">{value}</Typography>
+            </Box>)}
+          </div>}
+          {aiSupportDraft && !appointment.examination && <Button variant="outlined" color="secondary" onClick={() => navigate(`/examinations/new?appointmentId=${appointment.id}&doctorId=${appointment.doctorId || ""}`, { state: { aiDraft: aiSupportDraft } })}>
+            Chuyển bản nháp sang phiếu khám để bác sĩ chỉnh sửa
+          </Button>}
+          {aiSupportDraft && appointment.examination && <Typography variant="caption" color="text.secondary">Gợi ý chỉ dùng để đối chiếu; phiếu khám hiện tại không bị AI thay đổi.</Typography>}
+        </CardContent>
+      </Card>
 
       {/* Triage Dialog (Upsert) */}
       <Dialog
