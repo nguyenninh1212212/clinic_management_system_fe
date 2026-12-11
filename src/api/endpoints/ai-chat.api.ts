@@ -76,6 +76,20 @@ export interface EmrDraftResult {
   saved: false;
 }
 
+export interface ClinicalAnalysisResult {
+  record_verification: 'verified' | 'unverified_only' | 'no_records';
+  verified_record_facts: { text: string; record_references: string[]; knowledge_references: string[] }[];
+  unverified_record_notes: { text: string; record_references: string[]; knowledge_references: string[] }[];
+  medical_knowledge_summary: { text: string; record_references: string[]; knowledge_references: string[] }[];
+  ai_observations: { text: string; record_references: string[]; knowledge_references: string[] }[];
+  limitations: string[];
+  record_sources: { document_id?: string; filename?: string; verified?: boolean | null }[];
+  medical_knowledge_sources: { document_id?: string; filename?: string }[];
+  citation_map: { reference: string; document_id?: string; filename?: string; verified?: boolean | null; source_corpus: string }[];
+  requires_clinician_review: true;
+  diagnosis_provided: false;
+}
+
 function unwrap<T>(value: unknown): T {
   const outer = value as { data?: { data?: T } | T } | undefined;
   const data = outer?.data;
@@ -104,6 +118,10 @@ async function waitForChatJob(jobId: string): Promise<DoctorChatResponse> {
 }
 
 export const doctorAiChatApi = {
+  async analyzeClinicalContext(patientId: string, question: string): Promise<ClinicalAnalysisResult> {
+    const response = await api.post('/ai/assistant/clinical/analyze', { patient_id: patientId, question }, { timeout: 90000 });
+    return unwrap<ClinicalAnalysisResult>(response.data);
+  },
   async draftEmr(notes: string, medicalHistory?: string, signal?: AbortSignal): Promise<EmrDraftResult> {
     const response = await api.post('/ai/assistant/emr/draft', { notes, medical_history: medicalHistory }, { signal });
     return unwrap<EmrDraftResult>(response.data);

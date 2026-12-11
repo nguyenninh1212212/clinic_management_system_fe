@@ -43,7 +43,7 @@ import {
   useUpdateAppointmentStatus,
 } from "../hooks/useAppointments";
 import { examinationsApi } from "@/api/endpoints/examinations.api";
-import { doctorAiChatApi } from "@/api/endpoints/ai-chat.api";
+import { doctorAiChatApi, type ClinicalAnalysisResult } from "@/api/endpoints/ai-chat.api";
 import { convertToWav } from "@/features/ai-chat/audio-utils";
 
 const pharmacyStatusLabel: Record<string, string> = {
@@ -73,6 +73,9 @@ export const AppointmentDetailPage: React.FC = () => {
   const [aiSupportBusy, setAiSupportBusy] = useState(false);
   const [aiSupportError, setAiSupportError] = useState("");
   const [aiSupportDraft, setAiSupportDraft] = useState<Record<string, string | string[]> | null>(null);
+  const [clinicalAnalysis, setClinicalAnalysis] = useState<ClinicalAnalysisResult | null>(null);
+  const [clinicalAnalysisBusy, setClinicalAnalysisBusy] = useState(false);
+  const [clinicalAnalysisError, setClinicalAnalysisError] = useState("");
   const [scribeRecording, setScribeRecording] = useState(false);
   const [scribeAudioFile, setScribeAudioFile] = useState<File | null>(null);
   const [scribeTranscript, setScribeTranscript] = useState("");
@@ -204,6 +207,20 @@ export const AppointmentDetailPage: React.FC = () => {
       setAiSupportError(error instanceof Error ? error.message : "Không tạo được gợi ý lâm sàng.");
     } finally {
       setAiSupportBusy(false);
+    }
+  };
+
+  const requestClinicalAnalysis = async () => {
+    setClinicalAnalysisBusy(true);
+    setClinicalAnalysisError("");
+    setClinicalAnalysis(null);
+    try {
+      const question = "Tóm tắt dữ kiện hồ sơ đã xác minh, ghi chú chưa xác minh và kiến thức y khoa liên quan. Nêu nhận định thận trọng có trích dẫn nguồn; không chẩn đoán hoặc kê đơn.";
+      setClinicalAnalysis(await doctorAiChatApi.analyzeClinicalContext(appointment.patientId, question));
+    } catch (error) {
+      setClinicalAnalysisError(error instanceof Error ? error.message : "Không thể phân tích hồ sơ lâm sàng.");
+    } finally {
+      setClinicalAnalysisBusy(false);
     }
   };
 
@@ -919,6 +936,9 @@ export const AppointmentDetailPage: React.FC = () => {
               </div>
             </Stack>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", sm: "auto" } }}>
+              <Button fullWidth variant="outlined" color="secondary" onClick={() => void requestClinicalAnalysis()} disabled={clinicalAnalysisBusy || aiSupportBusy} startIcon={clinicalAnalysisBusy ? <CircularProgress size={16} /> : <SmartToyOutlinedIcon />}>
+                {clinicalAnalysisBusy ? "Đang đối chiếu hồ sơ…" : "Phân tích hồ sơ có dẫn nguồn"}
+              </Button>
               <Button fullWidth variant="outlined" color={scribeRecording ? "error" : "secondary"} onClick={scribeRecording ? stopScribeRecording : () => void startScribeRecording()} disabled={aiSupportBusy} startIcon={scribeRecording ? <CircularProgress size={16} color="inherit" /> : <MicNoneOutlinedIcon />}>
                 {scribeRecording ? "Dừng ghi hội thoại" : "Ghi hội thoại"}
               </Button>
@@ -940,6 +960,24 @@ export const AppointmentDetailPage: React.FC = () => {
           {scribeTranscript && <TextField label="Lời thoại AI nhận diện (có thể rà soát)" multiline minRows={2} maxRows={6} value={scribeTranscript} onChange={(event) => setScribeTranscript(event.target.value)} size="small" />}
           {externalHistoryText && <><Alert severity="warning">Văn bản dưới đây được trích xuất bằng OCR, chưa được xác minh. Hãy đối chiếu với tài liệu gốc trước khi dùng.</Alert><TextField label="Hồ sơ cũ / kết quả OCR (có thể rà soát)" multiline minRows={3} maxRows={8} value={externalHistoryText} onChange={(event) => setExternalHistoryText(event.target.value)} size="small" /></>}
           <Alert severity="warning">AI chỉ hỗ trợ tổng hợp thông tin và tạo bản nháp. Bác sĩ cần đối chiếu hồ sơ, khám bệnh nhân và tự quyết định chẩn đoán, điều trị cuối cùng.</Alert>
+          {clinicalAnalysisError && <Alert severity="error">{clinicalAnalysisError}</Alert>}
+          {clinicalAnalysis && <Stack spacing={1.5}>
+            <Alert severity="info">Phân tích yêu cầu bác sĩ rà soát; nội dung này không đưa ra chẩn đoán hoặc đơn thuốc. Trạng thái hồ sơ: {clinicalAnalysis.record_verification}.</Alert>
+            {([
+              ["Dữ kiện đã xác minh", clinicalAnalysis.verified_record_facts],
+              ["Ghi chú hồ sơ chưa xác minh", clinicalAnalysis.unverified_record_notes],
+              ["Kiến thức y khoa", clinicalAnalysis.medical_knowledge_summary],
+              ["Nhận định AI cần đối chiếu", clinicalAnalysis.ai_observations],
+            ] as const).map(([title, findings]) => findings.length > 0 && <Box key={title} className="rounded-lg border border-violet-100 bg-white p-3">
+              <Typography variant="subtitle2" fontWeight={700}>{title}</Typography>
+              <Stack component="ul" spacing={0.75} sx={{ pl: 2.5, mb: 0 }}>
+                {findings.map((finding, index) => <li key={`${title}-${index}`}>
+                  <Typography variant="body2">{finding.text} <Typography component="span" variant="caption" color="text.secondary">[{[...finding.record_references, ...finding.knowledge_references].join(", ")}]</Typography></Typography>
+                </li>)}
+              </Stack>
+            </Box>)}
+            <Typography variant="caption" color="text.secondary">Nguồn hồ sơ: {clinicalAnalysis.record_sources.map((source) => source.filename).filter(Boolean).join(", ") || "không có"}. Nguồn kiến thức: {clinicalAnalysis.medical_knowledge_sources.map((source) => source.filename).filter(Boolean).join(", ") || "không có"}.</Typography>
+          </Stack>}
           {aiSupportError && <Alert severity="error">{aiSupportError}</Alert>}
           {aiSupportDraft && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {[
