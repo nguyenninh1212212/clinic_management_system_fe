@@ -68,31 +68,34 @@ export const NotificationBell: React.FC = () => {
 
   const markReadMutation = useMutation({
     mutationFn: (id: number) => notificationsApi.markRead(id),
-    onSuccess: (_data, id) => {
-      queryClient.setQueriesData(
-        { queryKey: queryKeys.notifications.all },
-        (cached: any) => {
-          if (cached?.pages) {
-            return {
-              ...cached,
-              pages: cached.pages.map((page: any) => ({
-                ...page,
-                data: page.data.map((item: any) =>
-                  item.id === id ? { ...item, isRead: true } : item,
-                ),
-              })),
-            };
-          }
-          return cached && Array.isArray(cached.data)
-            ? {
-                ...cached,
-                data: cached.data.map((item: any) =>
-                  item.id === id ? { ...item, isRead: true } : item,
-                ),
-              }
-            : cached;
-        },
-      );
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notifications.all });
+      const previous = queryClient.getQueriesData({ queryKey: queryKeys.notifications.all });
+      queryClient.setQueriesData({ queryKey: queryKeys.notifications.all }, (cached: any) => {
+        const markRead = (items: any[]) => items.map((item) =>
+          item.id === id && !item.isRead ? { ...item, isRead: true } : item,
+        );
+        if (cached?.pages) {
+          return {
+            ...cached,
+            pages: cached.pages.map((page: any) => {
+              const wasUnread = page.data?.some((item: any) => item.id === id && !item.isRead);
+              return { ...page, data: markRead(page.data ?? []),
+                ...(wasUnread && typeof page.unRead === 'number' ? { unRead: Math.max(0, page.unRead - 1) } : {}) };
+            }),
+          };
+        }
+        if (cached && Array.isArray(cached.data)) {
+          const wasUnread = cached.data.some((item: any) => item.id === id && !item.isRead);
+          return { ...cached, data: markRead(cached.data),
+            ...(wasUnread && typeof cached.unRead === 'number' ? { unRead: Math.max(0, cached.unRead - 1) } : {}) };
+        }
+        return cached;
+      });
+      return { previous };
+    },
+    onError: (_error, _id, context) => {
+      context?.previous.forEach(([key, value]) => queryClient.setQueryData(key, value));
     },
   });
 

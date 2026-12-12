@@ -5,9 +5,11 @@ import CloseIcon from '@mui/icons-material/Close';
 import SendIcon from '@mui/icons-material/Send';
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import { doctorAiChatApi } from "@/api/endpoints/ai-chat.api";
+import { useAppSocket } from "@/hooks/useSocket";
 
 type Message = { role: "user" | "assistant"; text: string };
 export function ClinicalAiChatWidget() {
+  useAppSocket();
   const [open, setOpen] = useState(false), [minimized, setMinimized] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]), [draft, setDraft] = useState("");
   const [conversationId, setConversationId] = useState<string>(), [pending, setPending] = useState(false);

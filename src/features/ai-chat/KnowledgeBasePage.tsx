@@ -15,8 +15,9 @@ export function KnowledgeBasePage() {
   const queryClient = useQueryClient();
   const { currentUser } = usePermission();
   const queryUserId = currentUser?.id ?? 'anonymous';
-  const isAdmin = currentUser?.role === UserRole.ADMIN;
-  const canManage = isAdmin || (currentUser?.role === UserRole.STAFF && currentUser.staffCategory === 'DOCTOR');
+  const isAdmin = currentUser?.role === UserRole.ADMIN || currentUser?.role === UserRole.SUPER_ADMIN;
+  const isDoctor = currentUser?.role === UserRole.STAFF && currentUser.staffCategory === 'DOCTOR';
+  const canManage = isAdmin || isDoctor || currentUser?.role === UserRole.STAFF || currentUser?.role === UserRole.MANAGER;
   const [bases, setBases] = useState<KnowledgeBase[]>([]);
   const [selectedBaseId, setSelectedBaseId] = useState('');
   const [selectedBaseSnapshot, setSelectedBaseSnapshot] = useState<KnowledgeBase | null>(null);
@@ -26,7 +27,7 @@ export function KnowledgeBasePage() {
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewType, setPreviewType] = useState('');
   const [baseName, setBaseName] = useState('');
-  const [visibility, setVisibility] = useState(isAdmin ? 'HOSPITAL' : 'DOCTOR_INTERNAL');
+  const [visibility, setVisibility] = useState(isAdmin ? 'HOSPITAL' : isDoctor ? 'DOCTOR_INTERNAL' : 'STAFF_INTERNAL');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [deletingDocumentId, setDeletingDocumentId] = useState('');
@@ -44,6 +45,10 @@ export function KnowledgeBasePage() {
   const selectedDocument = useMemo(() => documents.find((doc) => doc.id === selectedDocumentId), [documents, selectedDocumentId]);
   const selectedDocumentStatus = selectedDocument?.status;
   const selectedBase = useMemo(() => bases.find((base) => base.id === selectedBaseId) ?? selectedBaseSnapshot ?? undefined, [bases, selectedBaseId, selectedBaseSnapshot]);
+
+  useEffect(() => {
+    setVisibility(isAdmin ? 'HOSPITAL' : isDoctor ? 'DOCTOR_INTERNAL' : 'STAFF_INTERNAL');
+  }, [isAdmin, isDoctor]);
 
   const basesQuery = useQuery({
     queryKey: queryKeys.aiChat.knowledgeBaseList(queryUserId, basePage, basePageSize),
@@ -124,7 +129,6 @@ export function KnowledgeBasePage() {
     setLoading(false);
   }, [basesQuery.data]);
   useEffect(() => { if (basesQuery.isError) { setLoading(false); setError(basesQuery.error instanceof Error ? basesQuery.error.message : 'Không tải được danh sách kho tri thức.'); } }, [basesQuery.error, basesQuery.isError]);
-  useEffect(() => { setVisibility(isAdmin ? 'HOSPITAL' : 'DOCTOR_INTERNAL'); }, [isAdmin]);
   useEffect(() => { setSelectedDocumentId(''); setOcrText(''); void loadDocuments(selectedBaseId); }, [selectedBaseId, loadDocuments]);
   useEffect(() => {
     if (!documentsQuery.data) { if (!selectedBaseId) setDocuments([]); return; }

@@ -105,8 +105,12 @@ function readPersistedChatCache(key?: string): PersistedChatCache | null {
 
 export function DoctorAiChatPage() {
   const queryClient = useQueryClient();
-  const socket = useAppSocket();
+  useAppSocket();
   const userId = useAuthStore((state) => state.user?.id);
+  const userRole = useAuthStore((state) => state.user?.role);
+  const staffCategory = useAuthStore((state) => state.user?.staffCategory);
+  const isDoctor = userRole === 'STAFF' && staffCategory === 'DOCTOR';
+  const canUseClinicalAudio = isDoctor || userRole === 'ADMIN' || userRole === 'SUPER_ADMIN';
   const queryUserId = userId ?? 'anonymous';
   const chatStateKey = userId ? `doctor-ai-chat:${userId}` : undefined;
   const chatCacheKey = userId ? `doctor-ai-chat-cache:${userId}` : undefined;
@@ -138,6 +142,8 @@ export function DoctorAiChatPage() {
   const [audioError, setAudioError] = useState('');
   const [pending, setPending] = useState(false);
   const [sendingChat, setSendingChat] = useState(false);
+  const [chatWorkflowStatus, setChatWorkflowStatus] = useState<'queued' | 'processing' | 'completed' | 'failed' | 'cancelled' | null>(null);
+  const [chatWorkflowSteps, setChatWorkflowSteps] = useState<{ stage: string; label: string }[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [deletingConversationIds, setDeletingConversationIds] = useState<string[]>([]);
@@ -182,42 +188,17 @@ export function DoctorAiChatPage() {
 
   function waitForAsyncChat(jobId: string, signal: AbortSignal): Promise<NonNullable<Awaited<ReturnType<typeof doctorAiChatApi.getAsyncChatStatus>>['result']>> {
     const jobKey = [...queryKeys.aiChat.all(queryUserId), 'jobs', jobId] as const;
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let pollTimer: number | undefined;
-      const finish = (error?: Error, result?: NonNullable<Awaited<ReturnType<typeof doctorAiChatApi.getAsyncChatStatus>>['result']>) => {
-        if (settled) return;
-        settled = true;
-        if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-        socket?.off('ai-chat:job', onJob);
-        signal.removeEventListener('abort', onAbort);
-        if (error) reject(error);
-        else if (result) resolve(result);
-        else reject(new Error('AI không trả về kết quả.'));
-      };
-      const onAbort = () => finish(new DOMException('Yêu cầu đã được dừng.', 'AbortError'));
-      const onJob = (event: { job_id?: string; status?: string; result?: NonNullable<Awaited<ReturnType<typeof doctorAiChatApi.getAsyncChatStatus>>['result']>; error?: string }) => {
-        if (event.job_id !== jobId) return;
-        queryClient.setQueryData(jobKey, { job_id: jobId, status: event.status, result: event.result ?? null, error: event.error });
-        if (event.status === 'completed' && event.result) finish(undefined, event.result);
-        else if (event.status === 'failed') finish(new Error(event.error || 'Không xử lý được yêu cầu AI.'));
-      };
-      socket?.on('ai-chat:job', onJob);
-      signal.addEventListener('abort', onAbort, { once: true });
-      if (signal.aborted) { onAbort(); return; }
-      const poll = async () => {
-        if (settled) return;
-        try {
-          const state = await queryClient.fetchQuery({ queryKey: jobKey, queryFn: () => doctorAiChatApi.getAsyncChatStatus(jobId), staleTime: 0 });
-          if (state.status === 'completed' && state.result) { finish(undefined, state.result); return; }
-          if (state.status === 'failed') { finish(new Error(state.error || 'Không xử lý được yêu cầu AI.')); return; }
-        } catch (cause) {
-          finish(cause instanceof Error ? cause : new Error('Không đọc được trạng thái tác vụ AI.'));
-          return;
-        }
-        if (!settled) pollTimer = window.setTimeout(() => void poll(), 1500);
-      };
-      void poll();
+    return doctorAiChatApi.waitForAsyncChat(jobId, {
+      signal,
+      onStatus: (state) => {
+        setChatWorkflowStatus(state.status);
+        if (state.progress?.label) setChatWorkflowSteps([{ stage: state.progress.stage, label: state.progress.label }]);
+        else if (state.status === 'processing') setChatWorkflowSteps([{ stage: 'processing', label: 'Đang xử lý yêu cầu' }]);
+        queryClient.setQueryData(jobKey, state);
+      },
+      onProgress: (event) => {
+        if (event.stage && event.label) setChatWorkflowSteps([{ stage: event.stage, label: event.label }]);
+      },
     });
   }
 
@@ -406,13 +387,14 @@ export function DoctorAiChatPage() {
     setPending(true); setError('');
     try {
       for (const file of Array.from(list)) {
+        setChatWorkflowSteps([{ stage: 'ocr', label: `Đang OCR tài liệu: ${file.name}` }]);
         if (file.size > 15 * 1024 * 1024) throw new Error('Mỗi tệp tối đa 15 MB.');
         const uploaded = await doctorAiChatApi.upload(file);
         await waitForOcr(uploaded.id);
         setFiles((current) => [...current, { id: uploaded.id, name: file.name }]);
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Tải tệp lên không thành công.'); }
-    finally { actionLockRef.current = false; setPending(false); }
+    finally { actionLockRef.current = false; setPending(false); setChatWorkflowSteps([]); }
   }
 
   async function send(event: FormEvent | { preventDefault: () => void }, overrideText?: string) {
@@ -444,6 +426,10 @@ export function DoctorAiChatPage() {
       messages: messagesWithUser, nextCursor: cached?.nextCursor, hasMore: cached?.hasMore ?? false,
     }));
     setPending(true);
+    setChatWorkflowStatus('queued');
+    setChatWorkflowSteps([{ stage: 'queued', label: 'Đang chờ AI tiếp nhận' }]);
+    cacheHistory(targetConversationId, messagesWithUser, previousHistory?.nextCursor, previousHistory?.hasMore ?? false);
+    setConversationId(targetConversationId);
     requestAnimationFrame(() => { const container = scrollRef.current; if (container) container.scrollTop = container.scrollHeight; });
     try {
       const job = await doctorAiChatApi.submitAsyncChat(text, targetConversationId, sentFiles.map((file) => file.id), useLlm, thinkingMode, useRag);
@@ -470,6 +456,7 @@ export function DoctorAiChatPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không gọi được OCR/RAG.');
       if (controller.signal.aborted) { setError('Đã dừng xử lý yêu cầu.'); setDraft(text); return; }
+      setChatWorkflowStatus('failed');
       setDraft(text);
       cacheHistory(targetConversationId, messagesWithUser, previousHistory?.nextCursor, previousHistory?.hasMore ?? false);
       queryClient.setQueryData(queryKeys.aiChat.messages(queryUserId, targetConversationId), {
@@ -478,7 +465,7 @@ export function DoctorAiChatPage() {
       setMessages(messagesWithUser);
       setConversationId(targetConversationId);
       void refreshConversations();
-    } finally { actionLockRef.current = false; setPending(false); setSendingChat(false); chatAbortRef.current = null; activeChatJobRef.current = undefined; }
+    } finally { actionLockRef.current = false; setPending(false); setSendingChat(false); chatAbortRef.current = null; activeChatJobRef.current = undefined; window.setTimeout(() => { setChatWorkflowStatus(null); setChatWorkflowSteps([]); }, 1800); }
   }
 
   function stopChat() {
@@ -681,7 +668,7 @@ export function DoctorAiChatPage() {
     {!historyOpen && <Tooltip title="Mở lịch sử trò chuyện"><Button size="small" variant="outlined" onClick={() => setHistoryOpen(true)} startIcon={<HistoryOutlinedIcon />} endIcon={<ChevronRightIcon />} sx={{ alignSelf: 'flex-start', flexShrink: 0, mt: { xs: 0, md: 0.25 }, borderRadius: 2, textTransform: 'none' }}>Lịch sử</Button></Tooltip>}
 
     <Stack spacing={1.25} sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { xs: 'stretch', sm: 'center' } }}><Box sx={{ flex: 1 }}><Typography variant="h4" sx={{ fontWeight: 700 }}>Trợ lý AI</Typography><Typography color="text.secondary" variant="body2">Hỏi đáp, xử lý tài liệu và audio bằng model AI đã cấu hình.</Typography></Box><Button variant="outlined" onClick={() => { setEmrOpen(true); setEmrError(''); }}>Soạn bệnh án EMR</Button></Stack>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { xs: 'stretch', sm: 'center' } }}><Box sx={{ flex: 1 }}><Typography variant="h4" sx={{ fontWeight: 700 }}>Trợ lý AI</Typography><Typography color="text.secondary" variant="body2">Hỏi đáp, xử lý tài liệu và audio bằng model AI đã cấu hình.</Typography></Box>{isDoctor && <Button variant="outlined" onClick={() => { setEmrOpen(true); setEmrError(''); }}>Soạn bệnh án EMR</Button>}</Stack>
       <Paper ref={scrollRef} variant="outlined" onScroll={onMessagesScroll} sx={{ flex: 1, height: 0, minHeight: 0, overflowY: 'auto', p: 2 }}>
         <Stack spacing={2}>
           {(loadingOlder || loadingHistory) && <Stack direction="row" spacing={1} sx={{ justifyContent: 'center', alignItems: 'center' }}><CircularProgress size={16} /><Typography variant="caption">Đang tải lịch sử...</Typography></Stack>}
@@ -695,7 +682,21 @@ export function DoctorAiChatPage() {
             {message.metadata?.attachments?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap' }}>{message.metadata.attachments.map((file) => <Chip key={file.id} size="small" label={file.filename} />)}</Stack> : null}
             {message.metadata?.sources?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap' }}>{message.metadata.sources.map((source) => <Chip key={source.document_id} size="small" variant="outlined" label={`Nguồn: ${source.filename}`} />)}</Stack> : null}
           </Box>)}
-          {pending && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={18} /><Typography variant="body2">Đang xử lý OCR/RAG...</Typography></Stack>}
+          {pending && <Box sx={{ alignSelf: 'flex-start', maxWidth: '88%' }}>
+            <Paper variant="outlined" sx={{ px: 1.5, py: 1.1, borderRadius: 2.5, bgcolor: 'action.hover' }}>
+              <Stack spacing={0.5}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{sendingChat ? 'Trợ lý AI' : 'Đang xử lý tài liệu'}</Typography>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  {sendingChat && chatWorkflowSteps[0]?.stage === 'generation'
+                    ? <Stack direction="row" spacing={0.45} aria-label="Đang soạn tin nhắn">
+                      {[0, 1, 2].map((dot) => <Box key={dot} sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'text.secondary', animation: 'typingDot 1.2s infinite ease-in-out', animationDelay: `${dot * 0.18}s`, '@keyframes typingDot': { '0%, 60%, 100%': { opacity: 0.3, transform: 'translateY(0)' }, '30%': { opacity: 1, transform: 'translateY(-3px)' } } }} />)}
+                    </Stack>
+                    : <CircularProgress size={14} />}
+                  <Typography variant="body2">{chatWorkflowSteps[0]?.label ?? (sendingChat ? 'Đang xử lý yêu cầu…' : 'Đang OCR tài liệu…')}</Typography>
+                </Stack>
+              </Stack>
+            </Paper>
+          </Box>}
         </Stack>
       </Paper>
       {error && <Alert severity="error">{error}</Alert>}
@@ -706,11 +707,11 @@ export function DoctorAiChatPage() {
           <FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={chatMode} onChange={(event) => setChatMode(event.target.checked)} />} label="Chat / Text" />
           <Tooltip title="Suy luận nhiều bước với LLM"><span><FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={thinkingMode} onChange={(event) => setThinkingMode(event.target.checked)} disabled={!chatMode || !useLlm} />} label="Thinking" /></span></Tooltip>
           <Tooltip title="Bật tải tài liệu và OCR; tắt để không xử lý tệp đính kèm"><span><FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={visionMode} onChange={(event) => setVisionMode(event.target.checked)} />} label="OCR" /></span></Tooltip>
-          <FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={audioAsrMode} onChange={(event) => setAudioAsrMode(event.target.checked)} />} label="Audio ASR" />
-          <FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={audioTranslationMode} onChange={(event) => setAudioTranslationMode(event.target.checked)} />} label="Dịch audio" />
+          {canUseClinicalAudio && <FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={audioAsrMode} onChange={(event) => setAudioAsrMode(event.target.checked)} />} label="Audio ASR" />}
+          {canUseClinicalAudio && <FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={audioTranslationMode} onChange={(event) => setAudioTranslationMode(event.target.checked)} />} label="Dịch audio" />}
           <FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={useLlm} onChange={(event) => setUseLlm(event.target.checked)} disabled={pending} />} label={useLlm ? 'LLM' : 'Chỉ tài liệu'} />
           <Tooltip title="Tắt để bỏ qua truy xuất kho tài liệu RAG"><span><FormControlLabel sx={{ mr: 0.75 }} control={<Switch size="small" checked={useRag} onChange={(event) => setUseRag(event.target.checked)} disabled={pending} />} label="RAG" /></span></Tooltip>
-          {(audioAsrMode || audioTranslationMode) && <Tooltip title="Mở công cụ thu âm"><Button size="small" onClick={() => setAudioOpen(true)} startIcon={<MicNoneOutlinedIcon />}>Audio</Button></Tooltip>}
+          {canUseClinicalAudio && (audioAsrMode || audioTranslationMode) && <Tooltip title="Mở công cụ thu âm"><Button size="small" onClick={() => setAudioOpen(true)} startIcon={<MicNoneOutlinedIcon />}>Audio</Button></Tooltip>}
         </Box>
         {chatMode ? <Box component="form" onSubmit={send} sx={{ display: 'flex', gap: 0.5, alignItems: 'flex-end', mt: 0.5 }}>
           {visionMode && <Tooltip title="Đính kèm tệp"><Button component="label" sx={{ minWidth: 40, px: 1 }} disabled={pending} aria-label="Đính kèm"><AttachFileOutlinedIcon /><input hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx" onChange={(event) => { void attach(event.target.files); event.currentTarget.value = ''; }} /></Button></Tooltip>}
@@ -721,7 +722,7 @@ export function DoctorAiChatPage() {
         </Box> : <Alert severity="info" sx={{ mt: 1 }}>Chat / Text đang tắt. Bật lại tại thanh chế độ để gửi tin nhắn.</Alert>}
       </Paper>
     </Stack>
-    <Dialog open={audioOpen} onClose={() => !recording && setAudioOpen(false)} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { borderRadius: { xs: 2, sm: 3 }, mx: { xs: 1, sm: 2 } } } }}>
+    <Dialog open={canUseClinicalAudio && audioOpen} onClose={() => !recording && setAudioOpen(false)} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { borderRadius: { xs: 2, sm: 3 }, mx: { xs: 1, sm: 2 } } } }}>
       <DialogTitle sx={{ pb: 0.5 }}>Thu âm và xử lý audio</DialogTitle>
       <DialogContent><Stack spacing={2} sx={{ pt: 1.5 }}>
         <Typography variant="body2" color="text.secondary">Chọn tác vụ, sau đó ghi âm bằng micro hoặc tải tệp WAV lên.</Typography>
@@ -740,14 +741,14 @@ export function DoctorAiChatPage() {
           <Typography variant="body2" color="text.secondary">{recording ? 'Đang ghi âm cuộc hội thoại. Bấm “Dừng và gửi tới AI” khi hoàn tất.' : audioBusy ? 'Đang gửi audio tới AI service để nhận diện và tạo phản hồi…' : audioFile ? `Đã chọn: ${audioFile.name}` : 'Ghi lại hội thoại hoặc tải tệp WAV lên.'}</Typography>
         </Stack></Paper>
         {audioTranslationMode && <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}><Stack spacing={1}><Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Ngôn ngữ dịch</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField fullWidth select size="small" label="Ngôn ngữ nói" value={audioSourceLanguage} onChange={(event) => setAudioSourceLanguage(event.target.value)}><MenuItem value="vi">Tiếng Việt</MenuItem><MenuItem value="en">Tiếng Anh</MenuItem></TextField><TextField fullWidth select size="small" label="Dịch sang" value={audioTargetLanguage} onChange={(event) => setAudioTargetLanguage(event.target.value)}><MenuItem value="en">Tiếng Anh</MenuItem><MenuItem value="vi">Tiếng Việt</MenuItem></TextField></Stack></Stack></Paper>}
-        {(audioAsrMode || audioTranslationMode) && <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}><Stack spacing={1}><Typography variant="subtitle2" sx={{ fontWeight: 700 }}>3. Gửi tới AI và nhận phản hồi</Typography>{audioAsrMode && <><TextField fullWidth size="small" label="Bạn muốn AI làm gì? (không bắt buộc)" placeholder="Ví dụ: Tóm tắt triệu chứng và gợi ý câu hỏi cần hỏi thêm" value={audioInstruction} onChange={(event) => setAudioInstruction(event.target.value)} /><Button fullWidth variant="contained" disabled={!audioFile || audioBusy || !chatMode || (!useLlm && !useRag)} onClick={() => void sendAudioToAssistant()}>{audioBusy ? <CircularProgress size={20} /> : 'Gửi lời nói tới trợ lý AI'}</Button><Typography variant="caption" color="text.secondary">Audio được phiên âm, sau đó nội dung và yêu cầu của bạn được gửi vào cuộc hội thoại để AI trả lời.</Typography></>}{audioTranslationMode && <Button fullWidth variant="outlined" disabled={!audioFile || audioBusy || audioSourceLanguage === audioTargetLanguage} onClick={() => void processAudio('translate')}>Chỉ phiên âm và dịch</Button>}</Stack></Paper>}
+        {canUseClinicalAudio && (audioAsrMode || audioTranslationMode) && <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}><Stack spacing={1}><Typography variant="subtitle2" sx={{ fontWeight: 700 }}>3. Gửi tới AI và nhận phản hồi</Typography>{audioAsrMode && <><TextField fullWidth size="small" label="Bạn muốn AI làm gì? (không bắt buộc)" placeholder="Ví dụ: Tóm tắt triệu chứng và gợi ý câu hỏi cần hỏi thêm" value={audioInstruction} onChange={(event) => setAudioInstruction(event.target.value)} /><Button fullWidth variant="contained" disabled={!audioFile || audioBusy || !chatMode || (!useLlm && !useRag)} onClick={() => void sendAudioToAssistant()}>{audioBusy ? <CircularProgress size={20} /> : 'Gửi lời nói tới trợ lý AI'}</Button><Typography variant="caption" color="text.secondary">Audio được phiên âm, sau đó nội dung và yêu cầu của bạn được gửi vào cuộc hội thoại để AI trả lời.</Typography></>}{audioTranslationMode && <Button fullWidth variant="outlined" disabled={!audioFile || audioBusy || audioSourceLanguage === audioTargetLanguage} onClick={() => void processAudio('translate')}>Chỉ phiên âm và dịch</Button>}</Stack></Paper>}
         {!audioAsrMode && !audioTranslationMode && <Alert severity="info">Bật ít nhất một chức năng để xử lý audio.</Alert>}
         {audioBusy && <Button variant="outlined" color="error" startIcon={<StopCircleOutlinedIcon />} onClick={stopAudioProcessing}>Dừng xử lý audio</Button>}
         {audioError && <Alert severity="error">{audioError}</Alert>}
         {audioText && <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}><Stack spacing={1}><Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Văn bản nhận diện</Typography><TextField label="Bản phiên âm" multiline minRows={3} maxRows={10} value={audioText} onChange={(event) => setAudioText(event.target.value)} /><Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => { setEmrNotes((value) => `${value}${value ? '\n' : ''}${audioText}`); setAudioOpen(false); setEmrOpen(true); }}>Chèn vào bản nháp EMR</Button></Stack></Paper>}
       </Stack></DialogContent>
     </Dialog>
-    <Dialog open={emrOpen} onClose={() => setEmrOpen(false)} fullWidth maxWidth="md">
+    <Dialog open={isDoctor && emrOpen} onClose={() => setEmrOpen(false)} fullWidth maxWidth="md">
       <DialogTitle>Tóm tắt & nhập liệu bệnh án điện tử</DialogTitle>
       <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
         <Alert severity="info">Nhập ghi chú hoặc dùng micro để chuyển lời đọc thành văn bản. AI chỉ tạo bản nháp; cần bác sĩ rà soát và nhập vào hồ sơ chính thức.</Alert>

@@ -17,8 +17,21 @@ export function useMarkNotificationRead() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => notificationsApi.markRead(id),
-    onSuccess: (_data, id) => {
-      queryClient.setQueriesData({ queryKey: queryKeys.notifications.all }, (cached: any) => cached && Array.isArray(cached.data) ? { ...cached, data: cached.data.map((item: any) => item.id === id ? { ...item, isRead: true } : item) } : cached);
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notifications.all });
+      const previous = queryClient.getQueriesData({ queryKey: queryKeys.notifications.all });
+      queryClient.setQueriesData({ queryKey: queryKeys.notifications.all }, (cached: any) => {
+        if (!cached || !Array.isArray(cached.data)) return cached;
+        const wasUnread = cached.data.some((item: any) => item.id === id && !item.isRead);
+        return { ...cached,
+          data: cached.data.map((item: any) => item.id === id ? { ...item, isRead: true } : item),
+          ...(wasUnread && typeof cached.unRead === 'number' ? { unRead: Math.max(0, cached.unRead - 1) } : {}),
+        };
+      });
+      return { previous };
+    },
+    onError: (_error, _id, context) => {
+      context?.previous.forEach(([key, value]) => queryClient.setQueryData(key, value));
     },
   });
 }

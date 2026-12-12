@@ -1,6 +1,7 @@
 import { api } from '@/api/axios';
 import type { ApiResponse } from '@/types/common.types';
 import type { PaginationMeta } from '@/types';
+import { getSharedSocket } from '@/services/socketService';
 
 export interface DoctorChatResponse {
   conversation_id: string;
@@ -105,16 +106,104 @@ async function enqueueChat(message: string, conversationId?: string, documentIds
   return unwrap<{ job_id: string; status: string }>(response.data);
 }
 
-async function waitForChatJob(jobId: string): Promise<DoctorChatResponse> {
-  const expiresAt = Date.now() + 5 * 60 * 1000;
-  while (Date.now() < expiresAt) {
-    const response = await api.get(`/ai/assistant/jobs/${jobId}`);
-    const status = unwrap<{ status: string; result: DoctorChatResponse | null; error?: string }>(response.data);
-    if (status.status === 'completed' && status.result) return status.result;
-    if (status.status === 'failed') throw new Error(status.error || 'Không xử lý được yêu cầu AI.');
-    await new Promise((resolve) => window.setTimeout(resolve, 1500));
-  }
-  throw new Error('AI xử lý quá lâu. Hãy mở lại lịch sử để kiểm tra kết quả.');
+type AsyncChatJobState = {
+  job_id: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  result: DoctorChatResponse | null;
+  error?: string;
+  progress?: { stage: string; label: string } | null;
+};
+
+type WaitForChatJobOptions = {
+  signal?: AbortSignal;
+  onStatus?: (state: AsyncChatJobState) => void;
+  onProgress?: (progress: { stage?: string; label?: string }) => void;
+};
+
+function waitForChatJob(jobId: string, options: WaitForChatJobOptions = {}): Promise<DoctorChatResponse> {
+  return new Promise((resolve, reject) => {
+    const socket = getSharedSocket();
+    let settled = false;
+    let checkingStatus = false;
+    let checkAgain = false;
+    let retryDelay = 2000;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutTimer = setTimeout(() => finish(new Error('AI xử lý quá lâu. Hãy mở lại lịch sử để kiểm tra kết quả.')), 5 * 60 * 1000);
+
+    const cleanup = () => {
+      clearTimeout(timeoutTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+      socket?.off('ai-chat:job', onJob);
+      socket?.off('ai-chat:progress', onProgress);
+      socket?.off('connect', onConnect);
+      socket?.off('disconnect', onDisconnect);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+    const finish = (error?: Error, result?: DoctorChatResponse) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else if (result) resolve(result);
+      else reject(new Error('AI không trả về kết quả.'));
+    };
+    const onAbort = () => finish(new DOMException('Yêu cầu đã được dừng.', 'AbortError'));
+    const acceptState = (state: AsyncChatJobState) => {
+      options.onStatus?.(state);
+      if (state.status === 'completed' && state.result) finish(undefined, state.result);
+      else if (state.status === 'failed' || state.status === 'cancelled') {
+        finish(new Error(state.error || (state.status === 'cancelled' ? 'Yêu cầu đã bị hủy.' : 'Không xử lý được yêu cầu AI.')));
+      }
+    };
+    const scheduleRetry = () => {
+      if (settled || socket?.connected || retryTimer) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        void checkStatus();
+      }, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15000);
+    };
+    const checkStatus = async () => {
+      if (settled) return;
+      if (checkingStatus) { checkAgain = true; return; }
+      checkingStatus = true;
+      try {
+        acceptState(await doctorAiChatApi.getAsyncChatStatus(jobId));
+      } catch {
+        // Keep waiting for socket events while connected; retry HTTP only offline.
+      } finally {
+        checkingStatus = false;
+        if (checkAgain && !settled) {
+          checkAgain = false;
+          void checkStatus();
+          return;
+        }
+        scheduleRetry();
+      }
+    };
+    const onJob = (event: Partial<AsyncChatJobState>) => {
+      if (event.job_id !== jobId || !event.status) return;
+      acceptState({ job_id: jobId, status: event.status, result: event.result ?? null, error: event.error });
+    };
+    const onProgress = (event: { job_id?: string; stage?: string; label?: string }) => {
+      if (event.job_id === jobId) options.onProgress?.(event);
+    };
+    const onConnect = () => {
+      retryDelay = 2000;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      void checkStatus();
+    };
+    const onDisconnect = () => scheduleRetry();
+
+    socket?.on('ai-chat:job', onJob);
+    socket?.on('ai-chat:progress', onProgress);
+    socket?.on('connect', onConnect);
+    socket?.on('disconnect', onDisconnect);
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    if (options.signal?.aborted) { onAbort(); return; }
+    void checkStatus();
+  });
 }
 
 export const doctorAiChatApi = {
@@ -156,7 +245,10 @@ export const doctorAiChatApi = {
   async submitAsyncChat(message: string, conversationId?: string, documentIds: string[] = [], useLlm = true, thinkingMode = false, useRag = true): Promise<{ job_id: string; status: string }> {
     return enqueueChat(message, conversationId, documentIds, useLlm, thinkingMode, useRag);
   },
-  async getAsyncChatStatus(jobId: string): Promise<{ job_id: string; status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled'; result: DoctorChatResponse | null; error?: string }> {
+  async waitForAsyncChat(jobId: string, options?: WaitForChatJobOptions): Promise<DoctorChatResponse> {
+    return waitForChatJob(jobId, options);
+  },
+  async getAsyncChatStatus(jobId: string): Promise<AsyncChatJobState> {
     const response = await api.get(`/ai/assistant/jobs/${jobId}`);
     return unwrap(response.data);
   },
