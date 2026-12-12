@@ -11,6 +11,7 @@ export interface DoctorChatResponse {
   finished: boolean;
   warning: string | null;
   llm_used?: boolean;
+  agents?: string[];
   sources?: { document_id: string; filename: string; score?: number; verified?: boolean | null; source_status?: string }[];
   triage?: {
     urgency: 'emergency' | 'urgent' | 'routine' | 'unknown';
@@ -53,6 +54,7 @@ export interface ChatMessage {
     attachments?: { id: string; filename: string }[];
     sources?: { document_id: string; filename: string; score?: number; verified?: boolean | null }[];
     llm_used?: boolean;
+    agents?: string[];
   };
 }
 

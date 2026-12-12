@@ -20,6 +20,14 @@ type Message = ChatMessage & { localId?: string };
 type CachedHistory = { messages: Message[]; nextCursor?: string; hasMore: boolean };
 type SavedChatState = { conversationId?: string; draft?: string; files?: { id: string; name: string }[]; useLlm?: boolean; useRag?: boolean; chatMode?: boolean; thinkingMode?: boolean; visionMode?: boolean; audioAsrMode?: boolean; audioTranslationMode?: boolean };
 type PersistedChatCache = { savedAt: number; conversations: ConversationSummary[]; histories: Record<string, CachedHistory> };
+type WorkflowStep = { stage: string; label: string };
+
+function appendWorkflowStep(current: WorkflowStep[], next: WorkflowStep): WorkflowStep[] {
+  const last = current[current.length - 1];
+  return last?.stage === next.stage
+    ? [...current.slice(0, -1), next]
+    : [...current, next];
+}
 
 function renderInlineMarkdown(text: string): ReactNode[] {
   const tokens = text.split(/(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_)/g);
@@ -143,7 +151,7 @@ export function DoctorAiChatPage() {
   const [pending, setPending] = useState(false);
   const [sendingChat, setSendingChat] = useState(false);
   const [chatWorkflowStatus, setChatWorkflowStatus] = useState<'queued' | 'processing' | 'completed' | 'failed' | 'cancelled' | null>(null);
-  const [chatWorkflowSteps, setChatWorkflowSteps] = useState<{ stage: string; label: string }[]>([]);
+  const [chatWorkflowSteps, setChatWorkflowSteps] = useState<WorkflowStep[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [deletingConversationIds, setDeletingConversationIds] = useState<string[]>([]);
@@ -192,12 +200,12 @@ export function DoctorAiChatPage() {
       signal,
       onStatus: (state) => {
         setChatWorkflowStatus(state.status);
-        if (state.progress?.label) setChatWorkflowSteps([{ stage: state.progress.stage, label: state.progress.label }]);
-        else if (state.status === 'processing') setChatWorkflowSteps([{ stage: 'processing', label: 'Đang xử lý yêu cầu' }]);
+        if (state.progress?.label) setChatWorkflowSteps((current) => appendWorkflowStep(current, state.progress!));
+        else if (state.status === 'processing') setChatWorkflowSteps((current) => appendWorkflowStep(current, { stage: 'processing', label: 'Đang xử lý yêu cầu' }));
         queryClient.setQueryData(jobKey, state);
       },
       onProgress: (event) => {
-        if (event.stage && event.label) setChatWorkflowSteps([{ stage: event.stage, label: event.label }]);
+        if (event.stage && event.label) setChatWorkflowSteps((current) => appendWorkflowStep(current, { stage: event.stage!, label: event.label! }));
       },
     });
   }
@@ -438,7 +446,7 @@ export function DoctorAiChatPage() {
       if (controller.signal.aborted) { await doctorAiChatApi.cancelAsyncChat(job.job_id); return; }
       const result = await waitForAsyncChat(job.job_id, controller.signal);
       const assistantMessage: Message = { id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'assistant', content: result.message,
-        metadata: { sources: result.sources ?? [], llm_used: result.llm_used ?? true } };
+        metadata: { sources: result.sources ?? [], llm_used: result.llm_used ?? true, agents: result.agents ?? [] } };
       const completedMessages = [...messagesWithUser, assistantMessage];
       cacheHistory(result.conversation_id, completedMessages, previousHistory?.nextCursor, previousHistory?.hasMore ?? false);
       queryClient.setQueryData(queryKeys.aiChat.messages(queryUserId, result.conversation_id), {
@@ -679,6 +687,7 @@ export function DoctorAiChatPage() {
               ? <AssistantMarkdown content={message.content} />
               : <Typography sx={{ whiteSpace: 'pre-wrap', mt: .5, overflowWrap: 'anywhere' }}>{message.content}</Typography>}
             {message.role === 'assistant' && message.metadata?.llm_used === false && <Chip size="small" sx={{ mt: 1 }} label="Tra cứu trực tiếp · Không dùng LLM" />}
+            {message.role === 'assistant' && message.metadata?.agents?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}><Typography variant="caption" color="text.secondary">Tác tử tham gia:</Typography>{message.metadata.agents.map((agent) => <Chip key={agent} size="small" variant="outlined" label={agent} />)}</Stack> : null}
             {message.metadata?.attachments?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap' }}>{message.metadata.attachments.map((file) => <Chip key={file.id} size="small" label={file.filename} />)}</Stack> : null}
             {message.metadata?.sources?.length ? <Stack direction="row" spacing={.5} sx={{ mt: 1, flexWrap: 'wrap' }}>{message.metadata.sources.map((source) => <Chip key={source.document_id} size="small" variant="outlined" label={`Nguồn: ${source.filename}`} />)}</Stack> : null}
           </Box>)}
@@ -687,13 +696,16 @@ export function DoctorAiChatPage() {
               <Stack spacing={0.5}>
                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{sendingChat ? 'Trợ lý AI' : 'Đang xử lý tài liệu'}</Typography>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                  {sendingChat && chatWorkflowSteps[0]?.stage === 'generation'
+                  {sendingChat && chatWorkflowSteps[chatWorkflowSteps.length - 1]?.stage === 'generation'
                     ? <Stack direction="row" spacing={0.45} aria-label="Đang soạn tin nhắn">
                       {[0, 1, 2].map((dot) => <Box key={dot} sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'text.secondary', animation: 'typingDot 1.2s infinite ease-in-out', animationDelay: `${dot * 0.18}s`, '@keyframes typingDot': { '0%, 60%, 100%': { opacity: 0.3, transform: 'translateY(0)' }, '30%': { opacity: 1, transform: 'translateY(-3px)' } } }} />)}
                     </Stack>
                     : <CircularProgress size={14} />}
-                  <Typography variant="body2">{chatWorkflowSteps[0]?.label ?? (sendingChat ? 'Đang xử lý yêu cầu…' : 'Đang OCR tài liệu…')}</Typography>
+                  <Typography variant="body2">{chatWorkflowSteps[chatWorkflowSteps.length - 1]?.label ?? (sendingChat ? 'Đang xử lý yêu cầu…' : 'Đang OCR tài liệu…')}</Typography>
                 </Stack>
+                {chatWorkflowSteps.length > 1 && <Stack spacing={0.2} sx={{ pl: 2.5 }}>
+                  {chatWorkflowSteps.slice(0, -1).map((step, index) => <Typography key={`${step.stage}-${index}`} variant="caption" color="text.secondary">✓ {step.label}</Typography>)}
+                </Stack>}
               </Stack>
             </Paper>
           </Box>}
