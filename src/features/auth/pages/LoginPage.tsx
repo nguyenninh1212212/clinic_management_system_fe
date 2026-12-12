@@ -271,26 +271,6 @@ export const LoginPage: React.FC = () => {
           </Stack>
         </Box>
 
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ textAlign: "center", fontSize: 12, mt: 3 }}
-        >
-          <Box
-            component={RouterLink}
-            to="/register"
-            sx={{
-              color: "primary.main",
-              fontWeight: 600,
-              textDecoration: "none",
-              "&:hover": {
-                textDecoration: "underline",
-              },
-            }}
-          >
-            Đăng ký ngay
-          </Box>
-        </Typography>
       </Paper>
     </Box>
   );

@@ -94,13 +94,6 @@ export const DoctorDetailPage: React.FC = () => {
 
   const appointmentColumns: Column<Appointment>[] = [
     {
-      id: 'examination',
-      label: 'Phiếu khám',
-      render: (row) => row.examination
-        ? <Button size="small" onClick={() => navigate(`/examinations/${row.examination!.id}`)}>Xem phiếu khám</Button>
-        : <span className="text-slate-400">Chưa có phiếu khám</span>,
-    },
-    {
       id: 'appointmentDate',
       label: 'Thời gian khám',
       render: (row) => (
@@ -127,7 +120,7 @@ export const DoctorDetailPage: React.FC = () => {
     {
       id: 'actions',
       label: 'Thao tác',
-      align: 'right',
+      align: 'left',
       render: (row) => (
         <Button
           size="small"
