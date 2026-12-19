@@ -420,12 +420,14 @@ export function DoctorAiChatPage() {
     writeSavedChatState(chatStateKey, { conversationId: targetConversationId, useLlm, useRag, chatMode, thinkingMode, visionMode, audioAsrMode, audioTranslationMode });
     if (!conversationId) {
       updateConversationCache((current) => [{ id: targetConversationId, title: text.slice(0, 120), created_at: new Date().toISOString() },
-        ...current.filter((item) => item.id !== targetConversationId)]);
+      ...current.filter((item) => item.id !== targetConversationId)]);
     }
     const sentFiles = visionMode ? [...files] : [];
     const previousHistory = historyCacheRef.current.get(targetConversationId);
-    const userMessage: Message = { id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'user', content: text,
-      metadata: sentFiles.length ? { attachments: sentFiles.map((file) => ({ id: file.id, filename: file.name })) } : {} };
+    const userMessage: Message = {
+      id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'user', content: text,
+      metadata: sentFiles.length ? { attachments: sentFiles.map((file) => ({ id: file.id, filename: file.name })) } : {}
+    };
     const messagesWithUser = [...messages, userMessage];
     setDraft(''); setError('');
     setFiles([]);
@@ -445,8 +447,10 @@ export function DoctorAiChatPage() {
       queryClient.setQueryData([...queryKeys.aiChat.all(queryUserId), 'jobs', job.job_id], { job_id: job.job_id, status: job.status, result: null });
       if (controller.signal.aborted) { await doctorAiChatApi.cancelAsyncChat(job.job_id); return; }
       const result = await waitForAsyncChat(job.job_id, controller.signal);
-      const assistantMessage: Message = { id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'assistant', content: result.message,
-        metadata: { sources: result.sources ?? [], llm_used: result.llm_used ?? true, agents: result.agents ?? [] } };
+      const assistantMessage: Message = {
+        id: crypto.randomUUID(), localId: crypto.randomUUID(), role: 'assistant', content: result.message,
+        metadata: { sources: result.sources ?? [], llm_used: result.llm_used ?? true, agents: result.agents ?? [] }
+      };
       const completedMessages = [...messagesWithUser, assistantMessage];
       cacheHistory(result.conversation_id, completedMessages, previousHistory?.nextCursor, previousHistory?.hasMore ?? false);
       queryClient.setQueryData(queryKeys.aiChat.messages(queryUserId, result.conversation_id), {
@@ -567,7 +571,7 @@ export function DoctorAiChatPage() {
       if (!message) throw new Error('Không nhận diện được nội dung lời nói.');
       setAudioOpen(false);
       setAudioFile(null); setAudioText(''); setAudioInstruction('');
-      await send({ preventDefault() {} }, message);
+      await send({ preventDefault() { } }, message);
     } catch (cause) { setAudioError(cause instanceof Error ? cause.message : 'Không gửi được audio tới trợ lý AI.'); }
     finally { setAudioBusy(false); audioAbortRef.current = null; }
   }

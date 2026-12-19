@@ -342,26 +342,26 @@ export function KnowledgeBasePage() {
         </Stack></Paper>
         <Paper variant="outlined" onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
           sx={{ p: 2, borderColor: draggingFiles ? 'primary.main' : undefined, bgcolor: draggingFiles ? 'action.hover' : undefined, transition: 'background-color 120ms ease, border-color 120ms ease' }}><Stack spacing={1.5}>
-          {!canManage && <Alert severity="info">Bạn có thể tra cứu các kho được cấp quyền; tải và duyệt tài liệu chỉ dành cho bác sĩ hoặc quản trị viên.</Alert>}
-          {canManage && <Box role="button" tabIndex={selectedBaseId && !uploading ? 0 : -1}
-            aria-label="Kéo thả tài liệu hoặc chọn tài liệu để tải lên kho tri thức"
-            onKeyDown={(event) => {
-              if ((event.key === 'Enter' || event.key === ' ') && selectedBaseId && !uploading) {
-                event.preventDefault();
-                document.getElementById('knowledge-base-file-input')?.click();
-              }
-            }}
-            onClick={() => { if (selectedBaseId && !uploading) document.getElementById('knowledge-base-file-input')?.click(); }}
-            sx={{ border: '1px dashed', borderColor: draggingFiles ? 'primary.main' : 'divider', borderRadius: 2, p: 2.5, textAlign: 'center', cursor: selectedBaseId && !uploading ? 'pointer' : 'not-allowed', bgcolor: draggingFiles ? 'action.selected' : 'background.default', '&:hover': selectedBaseId && !uploading ? { borderColor: 'primary.main', bgcolor: 'action.hover' } : undefined }}>
-            {uploading ? <Stack spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={22} /><Typography variant="body2">Đang tải tài liệu lên kho…</Typography></Stack>
-              : <Stack spacing={0.75} sx={{ alignItems: 'center' }}><CloudUploadOutlinedIcon color={selectedBaseId ? 'primary' : 'disabled'} /><Typography variant="body2" sx={{ fontWeight: 600 }}>{selectedBaseId ? 'Thả tài liệu vào đây hoặc bấm để chọn tệp' : 'Chọn một kho tri thức trước khi tải tài liệu'}</Typography><Typography variant="caption" color="text.secondary">Hỗ trợ PDF, PNG, JPG, JPEG, DOCX · tối đa 20 MB mỗi tệp · có thể chọn nhiều tệp</Typography></Stack>}
-            <input id="knowledge-base-file-input" hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx" disabled={!selectedBaseId || uploading} onChange={(event) => void handleFileSelection(event)} />
-          </Box>}
-          {!documents.length && <Typography variant="body2" color="text.secondary">Kho chưa có tài liệu.</Typography>}
-          {documents.map((doc) => <Paper key={doc.id} variant="outlined" onClick={() => setSelectedDocumentId(doc.id)} sx={{ p: 1.25, cursor: 'pointer', borderColor: selectedDocumentId === doc.id ? 'primary.main' : 'divider' }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Box sx={{ flex: 1, minWidth: 0 }}><Typography noWrap sx={{ fontWeight: 600 }}>{doc.filename}</Typography><Typography variant="caption" color="text.secondary">{doc.type || 'Tài liệu'} · {new Date(doc.created_at).toLocaleString('vi-VN')}</Typography></Box><Chip size="small" label={doc.status === 'READY' ? 'Đã OCR' : doc.status === 'FAILED' ? 'Lỗi' : 'Đang xử lý'} color={doc.status === 'READY' ? 'success' : doc.status === 'FAILED' ? 'error' : 'default'} />{selectedBase?.can_manage && <IconButton size="small" color="error" aria-label={`Xóa tài liệu ${doc.filename}`} disabled={Boolean(deletingDocumentId) || uploading || doc.status === 'PROCESSING'} onClick={(event) => { event.stopPropagation(); void deleteDocument(doc); }}>{deletingDocumentId === doc.id ? <CircularProgress size={18} /> : <DeleteOutlineIcon fontSize="small" />}</IconButton>}</Stack>
-          </Paper>)}
-        </Stack></Paper>
+            {!canManage && <Alert severity="info">Bạn có thể tra cứu các kho được cấp quyền; tải và duyệt tài liệu chỉ dành cho bác sĩ hoặc quản trị viên.</Alert>}
+            {canManage && <Box role="button" tabIndex={selectedBaseId && !uploading ? 0 : -1}
+              aria-label="Kéo thả tài liệu hoặc chọn tài liệu để tải lên kho tri thức"
+              onKeyDown={(event) => {
+                if ((event.key === 'Enter' || event.key === ' ') && selectedBaseId && !uploading) {
+                  event.preventDefault();
+                  document.getElementById('knowledge-base-file-input')?.click();
+                }
+              }}
+              onClick={() => { if (selectedBaseId && !uploading) document.getElementById('knowledge-base-file-input')?.click(); }}
+              sx={{ border: '1px dashed', borderColor: draggingFiles ? 'primary.main' : 'divider', borderRadius: 2, p: 2.5, textAlign: 'center', cursor: selectedBaseId && !uploading ? 'pointer' : 'not-allowed', bgcolor: draggingFiles ? 'action.selected' : 'background.default', '&:hover': selectedBaseId && !uploading ? { borderColor: 'primary.main', bgcolor: 'action.hover' } : undefined }}>
+              {uploading ? <Stack spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={22} /><Typography variant="body2">Đang tải tài liệu lên kho…</Typography></Stack>
+                : <Stack spacing={0.75} sx={{ alignItems: 'center' }}><CloudUploadOutlinedIcon color={selectedBaseId ? 'primary' : 'disabled'} /><Typography variant="body2" sx={{ fontWeight: 600 }}>{selectedBaseId ? 'Thả tài liệu vào đây hoặc bấm để chọn tệp' : 'Chọn một kho tri thức trước khi tải tài liệu'}</Typography><Typography variant="caption" color="text.secondary">Hỗ trợ PDF, PNG, JPG, JPEG, DOCX · tối đa 20 MB mỗi tệp · có thể chọn nhiều tệp</Typography></Stack>}
+              <input id="knowledge-base-file-input" hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx" disabled={!selectedBaseId || uploading} onChange={(event) => void handleFileSelection(event)} />
+            </Box>}
+            {!documents.length && <Typography variant="body2" color="text.secondary">Kho chưa có tài liệu.</Typography>}
+            {documents.map((doc) => <Paper key={doc.id} variant="outlined" onClick={() => setSelectedDocumentId(doc.id)} sx={{ p: 1.25, cursor: 'pointer', borderColor: selectedDocumentId === doc.id ? 'primary.main' : 'divider' }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Box sx={{ flex: 1, minWidth: 0 }}><Typography noWrap sx={{ fontWeight: 600 }}>{doc.filename}</Typography><Typography variant="caption" color="text.secondary">{doc.type || 'Tài liệu'} · {new Date(doc.created_at).toLocaleString('vi-VN')}</Typography></Box><Chip size="small" label={doc.status === 'READY' ? 'Đã OCR' : doc.status === 'FAILED' ? 'Lỗi' : 'Đang xử lý'} color={doc.status === 'READY' ? 'success' : doc.status === 'FAILED' ? 'error' : 'default'} />{selectedBase?.can_manage && <IconButton size="small" color="error" aria-label={`Xóa tài liệu ${doc.filename}`} disabled={Boolean(deletingDocumentId) || uploading || doc.status === 'PROCESSING'} onClick={(event) => { event.stopPropagation(); void deleteDocument(doc); }}>{deletingDocumentId === doc.id ? <CircularProgress size={18} /> : <DeleteOutlineIcon fontSize="small" />}</IconButton>}</Stack>
+            </Paper>)}
+          </Stack></Paper>
       </Stack>
       <Paper variant="outlined" sx={{ p: 2, minHeight: 440 }}>
         {!selectedDocument && <Stack sx={{ minHeight: 400, alignItems: 'center', justifyContent: 'center' }}><Typography color="text.secondary">Chọn tài liệu để xem bản gốc và kết quả OCR.</Typography></Stack>}
